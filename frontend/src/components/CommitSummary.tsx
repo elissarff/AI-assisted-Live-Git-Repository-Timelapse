@@ -7,7 +7,7 @@ export default function CommitSummary({ commit, detail, flag, action, category }
   if (!commit) return null;
   return <div className="commit-bottom-details">
     <div className="commit-bottom-message"><span className="timelapse-kicker">COMMIT</span><strong>{commit.message}</strong></div>
-    {category && <small className="ai-muted">{category}</small>}
+    {category && <span className="ai-commit-category" title="AI category">{category}</span>}
     {flag}
     <code title={commit.sha}>{commit.sha.slice(0, 12)}</code>
     <span>{commit.author}</span><span>{new Date(commit.timestamp).toLocaleString()}</span>

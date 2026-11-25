@@ -1,8 +1,15 @@
+import { useState } from "react";
 import AiExplanation from "./AiExplanation";
-export default function AiFileMenu({repoKey,sha,path}:{repoKey:string;sha:string;path:string}) {
-  return <details className="ai-file-menu"><summary className="ai-action">✦ Explain ▾</summary><div>
-    <AiExplanation repoKey={repoKey} sha={sha} path={path} type="FILE_SNAPSHOT" label="File" />
-    <AiExplanation repoKey={repoKey} sha={sha} path={path} type="FILE_CHANGE" label="Changes" />
-    <AiExplanation repoKey={repoKey} sha={sha} path={path} type="FILE_EVOLUTION" label="Evolution" />
-  </div></details>;
+type Props = { repoKey: string; sha: string; path: string };
+function FileExplanations({ repoKey, sha, path }: Props) {
+  const [active, setActive] = useState<string>();
+  return <div className="ai-file-menu" aria-label="AI file explanations">
+    <span className="ai-file-label">✦ AI</span>
+    {([ ["FILE_SNAPSHOT", "Overview"], ["FILE_CHANGE", "Changes"], ["FILE_EVOLUTION", "History"] ] as const).map(([type, label]) =>
+      <AiExplanation key={type} repoKey={repoKey} sha={sha} path={path} type={type} label={label}
+        active={active === type} onActiveChange={open => setActive(open ? type : undefined)} />)}
+  </div>;
+}
+export default function AiFileMenu(props: Props) {
+  return <FileExplanations key={`${props.repoKey}:${props.sha}:${props.path}`} {...props} />;
 }
