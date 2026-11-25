@@ -1,3 +1,4 @@
+import ErrorMessage from "./ErrorMessage";
 import { memo, useMemo, useState, useRef, type ReactNode } from "react";
 import { AgCharts } from "ag-charts-react";
 import { AllCommunityModule, ModuleRegistry } from "ag-charts-community";
@@ -91,7 +92,7 @@ function RankingChart({ title, subtitle, rows, categoryKey, metricKey, metricLab
 }
 
 function MetricsExplorer({ metrics, details, errors, commits, onClose }: Props & { commits: Commit[] }) {
-  const panel = (name: MetricName, content: ReactNode) => details[name] !== undefined ? content : <section className="explorer-table-card" role="status" style={{ padding: 24, minHeight: 160 }}>{errors[name] ? `Unable to load ${name}: ${errors[name]}` : `Loading ${name.replace(/([A-Z])/g, " $1").toLowerCase()}…`}</section>;
+  const panel = (name: MetricName, content: ReactNode) => details[name] !== undefined ? content : <section className="explorer-table-card" role="status" style={{ padding: 24, minHeight: 160 }}>{errors[name] ? <ErrorMessage message={`Unable to load ${name}: ${errors[name]}`} /> : `Loading ${name.replace(/([A-Z])/g, " $1").toLowerCase()}…`}</section>;
   const summary = metrics ? [{ label: "Commits", value: fmt(metrics.totalCommits) }, { label: "Contributors", value: fmt(metrics.contributorCount) }, { label: "Repository age", value: `${fmt(metrics.repositoryAgeDays)}d` }, { label: "Code churn", value: fmt(metrics.codeChurn) }, { label: "Lines added", value: `+${fmt(metrics.totalAdditions)}`, tone: "positive" }, { label: "Lines removed", value: `−${fmt(metrics.totalDeletions)}`, tone: "negative" }] : [];
   return <section className="card metrics-explorer"><div className="explorer-heading"><div><span className="explorer-eyebrow">REPOSITORY INSIGHTS</span><h2>More details</h2><p className="muted">Activity, ownership, and code change patterns</p></div><button className="explorer-close" type="button" onClick={onClose}>Close details ×</button></div>
     <div className="explorer-summary" aria-label="Repository metrics summary">{summary.map(s => <div key={s.label} className={`explorer-stat ${s.tone ?? ""}`}><span>{s.label}</span><strong>{s.value}</strong></div>)}</div>

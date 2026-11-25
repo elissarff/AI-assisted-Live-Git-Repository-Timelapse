@@ -1,3 +1,4 @@
+import ErrorMessage from "../components/ErrorMessage";
 import "./RepositoryPage.scss";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -12,6 +13,7 @@ import CommitSummary from "../components/CommitSummary";
 import AiFileMenu from "../components/ai/AiFileMenu";
 import AiRange from "../components/ai/AiRange";
 import AiExplanation from "../components/ai/AiExplanation";
+import { FilterCheck } from "../components/filters/FilterInput";
 import AiCategories from "../components/ai/AiCategories";
 import type { Classification } from "../api/explicitAi";
 import RepositoryHeader from "../components/RepositoryHeader";
@@ -26,6 +28,18 @@ import type { Commit, CommitDetail, FileChange, FileContent, RepositoryTree as T
 const BASE_PLAY_INTERVAL_MS = 1200;
 
 export default function RepositoryPage() {
+  const [filterPanelTarget, setFilterPanelTarget] = useState<HTMLDivElement | null>(null);
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const [aiActionsTarget, setAiActionsTarget] = useState<HTMLDivElement | null>(null);
+  const [aiDockOpen, setAiDockOpen] = useState(false);
+  const [aiPanelTarget, setAiPanelTarget] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!aiPanelTarget) return;
+    const update = () => setAiDockOpen(aiPanelTarget.childElementCount > 0);
+    const observer = new MutationObserver(update);
+    observer.observe(aiPanelTarget, {childList: true}); update();
+    return () => observer.disconnect();
+  }, [aiPanelTarget]);
   const { repoKey } = useParams();
   // One repository-persisted preference controls both detection and visualization.
   const [aiCategories, setAiCategories] = useState<Record<string, Classification>>({});
@@ -123,10 +137,24 @@ export default function RepositoryPage() {
   const treeWidthRef = useRef(treeWidth);
   const frameCache = useRef(new Map<string,{detail:CommitDetail;tree:Tree}>());
   const fileCache = useRef(new Map<string,FileContent|null>());
+  const manualRefactoringRetries = useRef(new Set<string>());
   const [refactoringCoverage, setRefactoringCoverage] = useState<RefactoringCoverage | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyRefreshVersion, setHistoryRefreshVersion] = useState(0);
   const historyHeadSha = commits[commits.length - 1]?.sha;
+  const updateCommitCoverage = useCallback((job: RefactoringJob) => {
+    if (job.status !== "COMPLETED" && job.status !== "FAILED") return;
+    setRefactoringCoverage(previous => {
+      if (!previous) return previous;
+      const commits = previous.commits.map(commit => commit.commit_sha === job.commit_sha ? {
+        ...commit, status: job.status, refactoring_count: job.refactorings?.length ?? 0,
+        refactoring_types: [...new Set((job.refactorings ?? []).map(item => item.type))].join("|")
+      } : commit);
+      return {...previous, commits, completed: commits.filter(c=>c.status === "COMPLETED").length,
+        failed: commits.filter(c=>c.status === "FAILED").length,
+        pending: commits.filter(c=>c.status === "PENDING" || c.status === "RUNNING").length};
+    });
+  }, []);
   const coverageBySha = useMemo(() => new Map((refactoringCoverage?.commits ?? []).map(c => [c.commit_sha,c])), [refactoringCoverage]);
   const availableRefactoringTypes = useMemo(() => [...new Set((refactoringCoverage?.commits ?? []).flatMap(c => (c.refactoring_types ?? "").split("|").filter(Boolean)))].sort(), [refactoringCoverage]);
   const matchesRefactoringFilter = (sha: string) => {
@@ -259,25 +287,27 @@ export default function RepositoryPage() {
         const result = job ?? null;
         refactoringCache.current.set(selectedRefactoringKey, result);
         setRefactoringJob(result);
+        if (result) updateCommitCoverage(result);
       }).catch((err: unknown) => {
         if (active) setRefactoringError(err instanceof Error ? err.message : "Could not refresh analysis");
       });
     }, 5000);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [showRefactorings, repoKey, selected?.sha, selectedRefactoringKey, refactoringJob]);
+  }, [showRefactorings, repoKey, selected?.sha, selectedRefactoringKey, refactoringJob, updateCommitCoverage]);
 
   const runRefactoring = async (retry=false) => {
     if (!repoKey || !selected || !selectedRefactoringKey) return;
     const sha = selected.sha;
     const key = selectedRefactoringKey;
     const version = refactoringRequest.current;
+    if (retry) manualRefactoringRetries.current.add(key);
     setRefactoringLoading(true); setRefactoringError(null);
     try {
       const job = await (retry ? retryRefactoring(repoKey, sha) : analyzeRefactoring(repoKey, sha));
       refactoringCache.current.set(key, job);
       if (version === refactoringRequest.current) {
         setRefactoringJob(job);
-        setHistoryRefreshVersion(v => v + 1);
+        updateCommitCoverage(job);
       }
     } catch (err) {
       if (version === refactoringRequest.current) setRefactoringError(err instanceof Error ? err.message : "Analysis request failed");
@@ -536,32 +566,33 @@ export default function RepositoryPage() {
           syncing={syncing}
           onSync={sync}
           metricsOpen={metricsOpen}
-          aiControl={repoKey && repository && historyHeadSha ? <AiExplanation repoKey={repoKey} sha={historyHeadSha} type="REPOSITORY" label="Explain repo" /> : undefined}
+          aiControl={repoKey && repository && historyHeadSha ? <AiExplanation repoKey={repoKey} sha={historyHeadSha} type="REPOSITORY" label="Explain repo" panelTarget={aiPanelTarget} /> : undefined}
           onExploreMetrics={() => {
             if (!metricsOpen) setMetricsOpen(true);
             else metricsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
         />
 
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorMessage message={error} />}
         {!repository && !error && <p>Loading repository...</p>}
 
         {repository && (
           <>
-            <section className="card timelapse-bottom" style={{padding: "0"}}>
+            <div className={`repository-analysis-layout${filterPanelOpen ? " filters-open" : ""}`}><div className="repository-analysis-main">
+            <section className="card timeline-explanation-layout">
+              <div className="timeline-explanation-main">
               <TimeLine
+                refactoringControl={<div className={`refactoring-compact ${showRefactorings ? "refactoring-mode-active" : ""}`}>
+                  <FilterCheck label="Refactoring" checked={showRefactorings} disabled={refactoringPreferenceLoading || refactoringPreferenceSaving || !!refactoringPreferenceError} onChange={value=>void changeRefactoringMode(value)}/>
+                  {refactoringPreferenceError && <ErrorMessage message="Refactoring settings unavailable" details={refactoringPreferenceError} busy={refactoringPreferenceLoading} onAction={()=>{ if(repoKey) { setRefactoringPreferenceError(null); setRefactoringPreferenceLoading(true); void getRefactoringSettings(repoKey).then(v=>setShowRefactorings(v.enabled)).catch(()=>setRefactoringPreferenceError("Could not load refactoring preference")).finally(()=>setRefactoringPreferenceLoading(false)); } }} /> }
+                  {showRefactorings && historyError && <ErrorMessage message="Refactoring failed" details={historyError} onAction={() => setHistoryRefreshVersion(v => v + 1)} />}
+                </div>}
+                actions={<div className="timeline-explanation-actions" ref={setAiActionsTarget} />}
                 failedRefactoringCommits={showRefactorings ? new Set((refactoringCoverage?.commits ?? []).filter(c => c.status === "FAILED").map(c => c.commit_sha)) : undefined}
                 refactoringMarkers={showRefactorings ? new Map((refactoringCoverage?.commits ?? []).filter(c=>c.status === "COMPLETED" && Number(c.refactoring_count)>0 && (selectedRefactoringTypes.length===0 || (c.refactoring_types ?? "").split("|").some(t=>selectedRefactoringTypes.includes(t)))).map(c=>[c.commit_sha,Number(c.refactoring_count)])) : undefined}
-                refactoringProgress={showRefactorings && refactoringCoverage ? {total:refactoringCoverage.total,completed:refactoringCoverage.completed,failed:refactoringCoverage.failed,pending:refactoringCoverage.pending} : undefined}
-                refactoringControl={<div className={`refactoring-compact ${showRefactorings ? "refactoring-mode-active" : ""}`}>
-                  <label title="Analyze repository history and show structural changes on the timeline">
-                    <input type="checkbox" checked={showRefactorings} disabled={refactoringPreferenceLoading || refactoringPreferenceSaving || !!refactoringPreferenceError} aria-label="Enable refactoring detection and visualization for this repository" onChange={e=>void changeRefactoringMode(e.target.checked)} />
-                    <span>◆ Refactoring</span>
-                  </label>
-                  {refactoringPreferenceError && <button type="button" className="refactoring-retry" title={refactoringPreferenceError} onClick={()=>{ if(repoKey) { setRefactoringPreferenceError(null); setRefactoringPreferenceLoading(true); void getRefactoringSettings(repoKey).then(v=>setShowRefactorings(v.enabled)).catch(()=>setRefactoringPreferenceError("Could not load refactoring preference")).finally(()=>setRefactoringPreferenceLoading(false)); } }}>Retry</button>}
-                  {showRefactorings && historyError && <button type="button" className="refactoring-retry" title={historyError} onClick={() => setHistoryRefreshVersion(v => v + 1)}>Retry analysis</button>}
-                </div>}
-                filters={<>{repoKey && historyHeadSha && <AiRange repoKey={repoKey} head={historyHeadSha} commits={commits} from={fromDate} to={toDate} />}<AiCategories repoKey={repoKey!} branch={branch} onUpdate={setAiCategories} category={aiCategory} tag={aiTag} onCategory={setAiCategory} onTag={setAiTag} /><TimelineFilters
+                refactoringProgress={showRefactorings && refactoringCoverage && refactoringCoverage.commits.some(c => (c.status === "PENDING" || c.status === "RUNNING") && !manualRefactoringRetries.current.has(`${repoKey}:${c.commit_sha}`)) ? {total:refactoringCoverage.total,completed:refactoringCoverage.completed,failed:refactoringCoverage.failed,pending:refactoringCoverage.pending} : undefined}
+
+                filters={<TimelineFilters panelTarget={filterPanelTarget} panelOpen={filterPanelOpen} onPanelOpenChange={setFilterPanelOpen} extraActiveCount={Number(!!aiCategory) + Number(!!aiTag)} onClearExtra={() => { setAiCategory(""); setAiTag(""); }}
               allCommits={commits} matchedCount={visibleCommits.length}
               authors={authors} onAuthorsChange={setAuthors}
               fromDate={fromDate} onFromDateChange={setFromDate}
@@ -572,7 +603,10 @@ export default function RepositoryPage() {
               availableRefactoringTypes={availableRefactoringTypes}
               selectedRefactoringTypes={selectedRefactoringTypes} onSelectedRefactoringTypesChange={setSelectedRefactoringTypes}
               analysisIncomplete={!!refactoringCoverage && refactoringCoverage.pending + refactoringCoverage.failed > 0}
-            /></>}
+            >
+              {repoKey && historyHeadSha && <AiRange repoKey={repoKey} head={historyHeadSha} commits={commits} from={fromDate} to={toDate} onFromChange={setFromDate} onToChange={setToDate} panelTarget={aiPanelTarget} actionTarget={aiActionsTarget} />}
+              <AiCategories repoKey={repoKey!} branch={branch} onUpdate={setAiCategories} category={aiCategory} tag={aiTag} onCategory={setAiCategory} onTag={setAiTag} />
+            </TimelineFilters>}
                 commits={visibleCommits}
                 currentIndex={Math.max(0, visibleIndex)}
                 playing={playing}
@@ -583,10 +617,13 @@ export default function RepositoryPage() {
               />
 
               <CommitSummary commit={selected} detail={detail?.sha === selected?.sha ? detail : null}
-                action={repoKey && selected ? <AiExplanation repoKey={repoKey} sha={selected.sha} type="COMMIT" label="Explain commit" /> : undefined}
+                action={repoKey && selected ? <AiExplanation repoKey={repoKey} sha={selected.sha} type="COMMIT" label="Explain commit" panelTarget={aiPanelTarget} /> : undefined}
                 category={selected ? aiCategories[selected.sha]?.category : undefined}
                 flag={showRefactorings && selected && (coverageBySha.get(selected.sha)?.status === "FAILED" || refactoringError) ?
-                  <ErrorFlag message={refactoringError || "Refactoring analysis incomplete. Retry with more time."} busy={refactoringLoading} onRetry={() => void runRefactoring(true)} /> : undefined} />
+                  <ErrorFlag message={refactoringError || "Refactoring analysis incomplete. Retry with more time."} busy={refactoringLoading || refactoringJob?.status === "PENDING" || refactoringJob?.status === "RUNNING"} onRetry={() => void runRefactoring(true)} /> : undefined} />
+              </div>
+              <aside className="timeline-ai-dock" aria-label="AI explanations" hidden={!aiDockOpen}><div className="timeline-ai-results" ref={setAiPanelTarget} /></aside>
+
 
 
             </section>
@@ -635,6 +672,7 @@ export default function RepositoryPage() {
               </div>
             </section>
             {metricsOpen && <div ref={metricsSectionRef} className="metrics-details-anchor"><MetricsExplorer metrics={metrics} details={details} errors={metricErrors} commits={commits} onClose={() => setMetricsOpen(false)} /></div>}
+            </div><aside className="repository-filter-sidebar card" aria-label="Timeline filters" hidden={!filterPanelOpen}><div ref={setFilterPanelTarget} /></aside></div>
           </>
         )}
       </section>

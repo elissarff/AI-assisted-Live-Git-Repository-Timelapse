@@ -5,7 +5,7 @@
 .ai-explanation,.ai-range { min-width:0; display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; }
 .ai-explanation.is-open,.ai-range.is-open { flex-basis:100%; width:100%; }
 .ai-explanation-panel,.ai-range-panel { box-sizing:border-box; width:100%; min-width:0; padding:16px 18px; border:1px solid #dbe5f5; border-left:3px solid #2563eb; border-radius:8px; background:#fff; color:#243247; text-align:left; white-space:normal; font-size:.88rem; line-height:1.65; font-weight:400; }
-.ai-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.ai-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px; }
 .ai-panel-heading h3 { margin:0; color:#1e3a8a; font-size:.82rem; font-weight:650; line-height:1.4; }
 .ai-panel-heading h3 span { margin-right:4px; }
 .ai-close { flex-shrink:0; border:0; background:transparent; color:#475569; padding:2px 6px; border-radius:4px; cursor:pointer; font-size:1.2rem; line-height:1; }
@@ -63,3 +63,19 @@
 .ai-category-error { display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px; color:#b91c1c; font-size:.75rem; }
 .ai-category-error details { max-width:35ch; overflow-wrap:anywhere; }
 .ai-category-error summary { cursor:pointer; font-size:.7rem; }
+
+.timeline-explanation-layout { display:flex; position:relative; height:auto; min-height:0; padding:0; overflow:visible; }
+.timeline-explanation-main { flex:1; min-width:0; overflow:visible; }
+.timeline-ai-dock { position:absolute; top:0; right:0; bottom:0; width:34%; box-sizing:border-box; border-left:1px solid #dbe5f5; overflow:auto; padding:10px 16px; }
+.timeline-explanation-layout:has(.timeline-ai-dock:not([hidden])) .timeline-explanation-main { margin-right:34%; }
+.timeline-ai-results { display:flex; flex-direction:column-reverse; gap:10px; }
+.timeline-ai-results .ai-explanation-panel { flex-shrink:0; padding:0; border-top:0; }
+.timeline-ai-results .ai-close { color:#2563eb; }
+.timeline-ai-placeholder { color:#52647c; font-size:.8rem; }
+.timeline-ai-placeholder span { display:block; margin-top:8px; font-size:.75rem; }
+.timeline-ai-dock:has(.ai-explanation-panel) .timeline-ai-placeholder { display:none; }
+.ai-range-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:0; }
+.ai-range-hint { color:#b91c1c; font-size:.7rem; }
+
+.timeline-ai-dock[hidden],.history-filter-anchor[hidden] { display:none !important; }
+.timeline-explanation-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:0; flex-shrink:0; }

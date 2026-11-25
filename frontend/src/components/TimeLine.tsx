@@ -4,7 +4,7 @@ import type { Commit } from "../types/git";
 
 type Props = {
   commits: Commit[];
-  filters?: ReactNode;
+  filters?: ReactNode; actions?: ReactNode;
   refactoringControl?: ReactNode;
   failedRefactoringCommits?: Set<string>;
   refactoringMarkers?: Map<string,number>;
@@ -15,7 +15,7 @@ type Props = {
   onSpeedChange: (speed: number) => void;
 };
 const SPEEDS = [0.5, 1, 2, 4];
-export default function TimeLine({ filters, refactoringControl, failedRefactoringCommits, refactoringMarkers, refactoringProgress, commits, currentIndex, playing, speed, onIndexChange, onPlayingChange, onSpeedChange }: Props) {
+export default function TimeLine({ actions, filters, refactoringControl, failedRefactoringCommits, refactoringMarkers, refactoringProgress, commits, currentIndex, playing, speed, onIndexChange, onPlayingChange, onSpeedChange }: Props) {
   const lastIndex = Math.max(0, commits.length - 1);
 
   const seek = (next: number) => { onPlayingChange(false); onIndexChange(Math.max(0, Math.min(lastIndex, next))); };
@@ -24,13 +24,14 @@ export default function TimeLine({ filters, refactoringControl, failedRefactorin
     else onPlayingChange(!playing);
   };
   return <section className="timelapse-player" aria-label="Repository history timelapse">
-    <div className="timelapse-now"><div><span className="timelapse-kicker">TIMELAPSE</span><strong>Repository history</strong></div><div className="timelapse-header-actions">{filters}{refactoringControl}<span className="timelapse-count">{commits.length ? currentIndex + 1 : 0} / {commits.length}</span></div></div>
-    {commits.length === 0 ? <p className="muted" role="status">No commits match these filters. Adjust or clear them to continue.</p> : <><input className="timeline-range" aria-label="Commit timeline" type="range" min={0} max={lastIndex} value={currentIndex}
+    <div className="timelapse-now"><div><span className="timelapse-kicker">TIMELAPSE</span><strong>Repository history</strong></div><div className="timelapse-header-actions">{filters}{actions}{refactoringControl}<span className="timelapse-count">{commits.length ? currentIndex + 1 : 0} / {commits.length}</span></div></div>
+    {commits.length === 0 ? <p className="muted" role="status">No commits match these filters. Adjust or clear them to continue.</p> : <><div className="timeline-track"><input className="timeline-range" aria-label="Commit timeline" type="range" min={0} max={lastIndex} value={currentIndex}
       style={{ "--progress": `${lastIndex ? (currentIndex / lastIndex) * 100 : 0}%` } as React.CSSProperties}
       onChange={e => seek(Number(e.target.value))} />
-      {refactoringProgress && refactoringProgress.pending > 0 && <div className="refactoring-analysis-track" role="progressbar" aria-label="Refactoring history analysis" aria-valuemin={0} aria-valuemax={refactoringProgress.total} aria-valuenow={refactoringProgress.completed} title={`${refactoringProgress.completed} analyzed, ${refactoringProgress.failed} failed, ${refactoringProgress.pending} pending`}>
-        <div className="refactoring-analysis-fill" style={{width:`${refactoringProgress.total ? 100*refactoringProgress.completed/refactoringProgress.total : 0}%`}} />
+      {refactoringProgress && refactoringProgress.pending > 0 && <div className="refactoring-analysis-track" role="progressbar" aria-label="Refactoring history analysis" aria-valuemin={0} aria-valuemax={refactoringProgress.total} aria-valuenow={refactoringProgress.completed + refactoringProgress.failed} title={`${refactoringProgress.completed} analyzed, ${refactoringProgress.failed} failed, ${refactoringProgress.pending} pending`}>
+        <div className="refactoring-analysis-fill" style={{width:`${refactoringProgress.total ? 100*(refactoringProgress.completed + refactoringProgress.failed)/refactoringProgress.total : 0}%`}} />
       </div>}
+      </div>
       {refactoringMarkers && <div className="refactoring-timeline-markers" aria-label="Commits with detected refactorings">{commits.map((commit,i)=>(refactoringMarkers.has(commit.sha) || failedRefactoringCommits?.has(commit.sha)) ? <button className={failedRefactoringCommits?.has(commit.sha) ? "refactoring-marker-failed" : undefined} key={commit.sha} type="button" aria-label={failedRefactoringCommits?.has(commit.sha) ? "Refactoring analysis incomplete. Jump to commit" : undefined} title={failedRefactoringCommits?.has(commit.sha) ? "Refactoring analysis incomplete. Jump to commit" : `${refactoringMarkers.get(commit.sha)} refactoring(s) at ${commit.sha.slice(0,8)}. Jump to commit`} style={{left:`${lastIndex ? i / lastIndex * 100 : 0}%`}} onClick={()=>seek(i)} /> : null)}</div>}
       <div className="timelapse-controls">
         <div className="player-transport">

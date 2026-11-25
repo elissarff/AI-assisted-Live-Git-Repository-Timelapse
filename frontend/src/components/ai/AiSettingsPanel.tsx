@@ -1,3 +1,4 @@
+import ErrorMessage from "../ErrorMessage";
 import { useEffect, useState } from "react";
 import { getAiSettings, updateAiSettings } from "../../api/ai";
 import "./AiSettingsToggle.scss";
@@ -40,6 +41,6 @@ export default function AiSettingsPanel({ repoKey }: Props) {
         onChange={event => void toggle(event.target.checked)} />
       <span className="repository-ai-track" aria-hidden="true" />
     </label>
-    {error && <span className="repository-ai-error" role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button></span>}
+    {error && <ErrorMessage message={error} onAction={() => setRetry(n => n + 1)} busy={loading || saving} />}
   </div>;
 }

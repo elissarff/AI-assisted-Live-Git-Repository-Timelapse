@@ -1,3 +1,4 @@
+import ErrorMessage from "../components/ErrorMessage";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { connectInstallation } from "../api/github";
@@ -50,7 +51,7 @@ export default function GitHubSetupPage() {
         <h1>Connecting GitHub</h1>
         {error ? (
           <>
-            <p className="error">{error}</p>
+            <ErrorMessage message={error} />
             <button onClick={() => navigate("/home")}>Back home</button>
           </>
         ) : (

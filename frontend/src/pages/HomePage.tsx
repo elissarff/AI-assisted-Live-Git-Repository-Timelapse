@@ -1,3 +1,4 @@
+import ErrorMessage from "../components/ErrorMessage";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import ConnectGitHubButton from "../components/ConnectGitHubButton";
@@ -46,7 +47,7 @@ export default function HomePage() {
           </div>
         </form>
         {loading && <p role="status">Cloning and processing repository history. Large repositories may take a while.</p>}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <ErrorMessage message={error} />}
         <hr style={{ margin: "1.5rem 0" }} />
         <p>Or connect GitHub to browse repositories you have access to, including private repositories.</p>
         <ConnectGitHubButton />

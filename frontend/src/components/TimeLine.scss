@@ -452,8 +452,11 @@
   font-weight: 650;
   cursor: pointer;
 }
-.refactoring-analysis-track {height: 5px; background: #fff1cf; border-radius: 999px; margin: 5px 2px 0; overflow: hidden;}
-.refactoring-analysis-fill {height:100%; background:#d99a25; transition:width .25s ease;}
+.timeline-track { position:relative; height:10px; margin:24px 0 8px; }
+.timelapse-player .timeline-track .timeline-range { display:block; box-sizing:border-box; margin:0; height:7px; position:relative; z-index:1; }
+.refactoring-analysis-track { position:absolute; left:0; right:0; top:7px; height:3px; background:#fef3c7; border-radius:0 0 999px 999px; overflow:hidden; }
+.refactoring-analysis-fill { height:100%; background:linear-gradient(90deg,#fbbf24,#d99a25); border-radius:inherit; transition:width .25s ease; }
+
 .refactoring-progress-status, .refactoring-commit-status { color: #64748b; font-size: .8rem; padding: 6px 20px; margin: 0; }
 .refactoring-commit-status button { margin-left: 10px; }
 
@@ -466,3 +469,13 @@
 .history-refactoring-filter input[type="checkbox"] { accent-color: #b7791f; }
 
 .refactoring-timeline-markers button.refactoring-marker-failed { background: #ef4444; border-color: #b91c1c; }
+
+/* Single filter row: inputs never wrap or enlarge the player. */
+.timelapse-player .timelapse-now { flex-wrap:nowrap; align-items:center; }
+.timelapse-player .timelapse-now > div:first-child { flex-shrink:0; }
+.timelapse-header-actions { flex:1; min-width:0; flex-wrap:nowrap; justify-content:flex-end; }
+.timeline-filter-row { display:flex; align-items:center; gap:12px; flex:1; min-width:0; height:40px; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+.timeline-filter-row > * { flex-shrink:0; }
+.timeline-filter-row .ai-range-toolbar,.timeline-filter-row .ai-categories { display:flex; align-items:center; flex-wrap:nowrap; padding:0; gap:12px; }
+.timeline-filter-row .ai-range-hint { display:none; }
+.timeline-explanation-actions { flex-shrink:0; }

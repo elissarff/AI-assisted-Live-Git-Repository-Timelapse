@@ -1,6 +1,9 @@
+import ErrorMessage from "../ErrorMessage";
 import { useEffect, useRef, useState } from "react";
 import { categorize, getCategories, type Categories, type Classification } from "../../api/explicitAi";
 import "./ExplicitAi.scss";
+import { FilterSelect } from "../filters/FilterInput";
+import modes from "../filters/filterModes.json";
 
 type Props = {
   repoKey: string;
@@ -40,20 +43,22 @@ export default function AiCategories({ repoKey, branch, onUpdate, category, tag,
     finally { if (version.current === current) setBusy(false); }
   };
   const values = Object.values(state?.commits ?? {});
-  return <span className="ai-categories">
-    <button type="button" className="ai-action" disabled={busy || (!!state && state.total === state.classified)} onClick={() => void run()} title={state && state.total === state.classified ? "All commits are categorized. Use the category and tag filters." : "Categorize commits to filter by category and tag"}>{busy ? `Tagging ${state?.classified ?? 0}/${state?.total ?? "…"}` : state && state.total === state.classified ? `✓ Categorized ${state.classified}/${state.total}` : "✦ Categorize"}</button>
+  return <div className="ai-categories">
+    <div className="ai-category-line">
+      <FilterSelect label={modes.category.label} value={category} onChange={onCategory} placeholder={modes.category.placeholder} options={[...new Set(values.map(v=>v.category))].sort().map(v=>({value:v,label:v}))}/>
+    <button type="button" className="ai-action" disabled={busy || (!!state && state.total === state.classified)} onClick={() => void run()} title={state && state.total === state.classified ? "All commits are categorized. Use the category and tag filters." : "Categorize commits to filter by category and tag"}>{busy ? `Tagging ${state?.classified ?? 0}/${state?.total ?? "…"}` : state && state.total === state.classified ? "✓ Categorized" : "✦ Categorize"}</button>
     {busy && <button type="button" className="ai-action" aria-label="Stop after current batch" onClick={() => { ++version.current; setBusy(false); }}>
       ×</button>}
-    {values.length > 0 && <><label className="ai-filter"><span>Category</span><select aria-label="Filter by AI category" value={category} onChange={e => onCategory(e.target.value)}><option value="">All</option>{[...new Set(values.map(v => v.category))].sort().map(v => <option key={v}>{v}</option>)}</select></label>
-      <label className="ai-filter"><span>Tag</span><select aria-label="Filter by AI tag" value={tag} onChange={e => onTag(e.target.value)}><option value="">All</option>{[...new Set(values.flatMap(v => v.tags))].sort().map(v => <option key={v}>{v}</option>)}</select></label></>}
-    {error && <span className="ai-category-error" role="alert"><span>{failedAction === "load" ? "Tags couldn't load." : "Categorization stopped."}</span><button type="button" className="ai-action" disabled={busy} title={error} onClick={() => {
+    </div>
+    <FilterSelect label={modes.tag.label} value={tag} onChange={onTag} placeholder={modes.tag.placeholder} options={[...new Set(values.flatMap(v=>v.tags))].sort().map(v=>({value:v,label:v}))}/>
+    {error && <ErrorMessage message={failedAction === "load" ? "Tags couldn't load" : "Categorization stopped"} details={error} busy={busy} onAction={() => {
       if (failedAction === "categorize") { void run(); return; }
       const current = ++version.current;
       setBusy(true); setError("");
       void getCategories(repoKey, branch).then(value => { if (version.current === current) { setState(value); onUpdate(value.commits); } })
         .catch(() => { if (version.current === current) setError("Couldn't load tags"); })
         .finally(() => { if (version.current === current) setBusy(false); });
-    }}>↻ Retry</button><details><summary>Details</summary><span>{error}</span></details></span>}
+    }} />}
 
-  </span>;
+  </div>;
 }
