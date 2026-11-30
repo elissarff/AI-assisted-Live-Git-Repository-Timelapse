@@ -134,6 +134,7 @@ public class ExplicitAiService {
         }
     }
 
+    // never calls llm
     public Map<String, Object> classifications(UUID key, String branch) throws Exception {
         var r = repo(key);
         String head = git.getRemoteBranchHead(Path.of(r.getLocalGitDirectory()), branch == null ? r.getDefaultBranch() : branch);
@@ -153,6 +154,8 @@ public class ExplicitAiService {
         return Map.of("status", "COMPLETED", "total", commits.size(), "classified", result.size(), "commits", result);
     }
 
+    // up to 8 commits per request
+    // reuse explanation or git evidence per commit
     public Map<String, Object> classify(UUID key, String branch) {
         return locked(key, r -> {
             var state = classifications(key, branch);
@@ -352,6 +355,7 @@ public class ExplicitAiService {
         }
     }
 
+    // commit mssg + file changes
     private String commitEvidence(RepositoryEntity r, String sha, int limit) throws Exception {
         var d = git.getCommitDetail(Path.of(r.getLocalGitDirectory()), sha);
         StringBuilder b = new StringBuilder("Message: " + bounded(d.message(), 700) + "\n");

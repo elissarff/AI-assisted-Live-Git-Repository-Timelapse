@@ -110,6 +110,7 @@ public class RefactoringAnalysisService {
             }
             walk.parseCommit(id);
         }
+        if (!explicit) joinHistoryQueue(repo.getId());
         jdbc.update("INSERT INTO refactoring_jobs(repository_id,commit_sha,requested_explicitly) VALUES (?,?,?) "
                 + "ON CONFLICT(repository_id,commit_sha) DO UPDATE SET requested_explicitly = refactoring_jobs.requested_explicitly OR EXCLUDED.requested_explicitly",
                 repo.getId(), sha, explicit);
@@ -121,10 +122,25 @@ public class RefactoringAnalysisService {
         if (!enabled(repositoryId)) {
             return;
         }
+        if (!shas.isEmpty()) joinHistoryQueue(repositoryId);
         for (String sha : shas) {
             jdbc.update("INSERT INTO refactoring_jobs(repository_id,commit_sha) VALUES (?,?) ON CONFLICT DO NOTHING", repositoryId, sha);
         }
         dispatch();
+    }
+
+    static final String JOIN_HISTORY_SQL = """
+            UPDATE repositories r SET refactoring_history_turn=nextval('refactoring_history_turn_seq')
+            WHERE r.id=? AND NOT EXISTS (
+                SELECT 1 FROM refactoring_jobs j WHERE j.repository_id=r.id
+                    AND NOT j.requested_explicitly AND j.status IN ('PENDING','RUNNING')
+            )
+            """;
+
+    private void joinHistoryQueue(long repositoryId) {
+        // An idle repository joins the tail; repeated polling/enqueueing cannot move
+        // an already waiting repository backwards or reset its earned turn.
+        jdbc.update(JOIN_HISTORY_SQL, repositoryId);
     }
 
     private boolean enabled(Long id) {
@@ -251,6 +267,7 @@ public class RefactoringAnalysisService {
                 shas = priority;
             }
         }
+        if (!shas.isEmpty()) joinHistoryQueue(repo.getId());
         for (int start = 0; start < shas.size(); start += 10) {
             for (String sha : shas.subList(start, Math.min(start + 10, shas.size()))) {
                 jdbc.update("INSERT INTO refactoring_jobs(repository_id,commit_sha) VALUES (?,?) ON CONFLICT DO NOTHING", repo.getId(), sha);
@@ -322,20 +339,11 @@ public class RefactoringAnalysisService {
         return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
     }
 
-    private boolean processNext(boolean manual) {
-
-        // Atomic claim permits multiple application instances without duplicate execution.
-        /* can be replaced with database transactions 
-            1. Delete old detections
-            2. Insert all new detections
-            3. Mark job COMPLETED
-        */
-        // Each attempt owns a renewable lease. A stopped process cannot renew it.
-        UUID claimToken = UUID.randomUUID();
-        List<Map<String, Object>> claimed = jdbc.queryForList("""
+    static final String CLAIM_SQL = """
             WITH parameters AS (SELECT ?::boolean AS manual, ?::uuid AS token), repository_claim AS (
                 UPDATE repositories r SET refactoring_claim_token=(SELECT token FROM parameters),
-                    refactoring_lease_until=NOW()+INTERVAL '1 minute'
+                    refactoring_lease_until=NOW()+INTERVAL '1 minute',
+                    refactoring_history_turn=nextval('refactoring_history_turn_seq')
                 WHERE r.id=(
                     SELECT candidate.id FROM repositories candidate
                     JOIN refactoring_repository_settings settings ON settings.repository_id=candidate.id AND settings.enabled
@@ -344,8 +352,7 @@ public class RefactoringAnalysisService {
                         AND EXISTS (SELECT 1 FROM refactoring_jobs work WHERE work.repository_id=candidate.id
                             AND NOT work.requested_explicitly AND (work.status='PENDING' OR
                                 (work.status='RUNNING' AND COALESCE(work.lease_expires_at,work.updated_at+INTERVAL '1 minute')<=NOW())))
-                    ORDER BY (SELECT MAX(previous.updated_at) FROM refactoring_jobs previous
-                        WHERE previous.repository_id=candidate.id AND previous.attempts>0) NULLS FIRST, candidate.id
+                    ORDER BY candidate.refactoring_history_turn, candidate.id
                     FOR UPDATE OF candidate SKIP LOCKED LIMIT 1
                 ) AND (r.refactoring_lease_until IS NULL OR r.refactoring_lease_until<=NOW())
                 RETURNING r.id
@@ -361,7 +368,7 @@ public class RefactoringAnalysisService {
                     AND j.requested_explicitly = (SELECT manual FROM parameters)
                     AND ((SELECT manual FROM parameters) OR j.repository_id IN (SELECT id FROM repository_claim))
                     AND (j.requested_explicitly OR COALESCE(s.enabled, FALSE))
-                ORDER BY COALESCE(activity.last_served, '-infinity'::timestamptz), j.created_at, j.id
+                ORDER BY CASE WHEN (SELECT manual FROM parameters) THEN activity.last_served END NULLS FIRST, j.created_at, j.id
                 FOR UPDATE OF j SKIP LOCKED LIMIT 1
             )
             UPDATE refactoring_jobs j
@@ -369,7 +376,16 @@ public class RefactoringAnalysisService {
                 claim_token = (SELECT token FROM parameters), lease_expires_at = NOW() + INTERVAL '1 minute'
             FROM next WHERE j.id = next.id
             RETURNING j.id, j.repository_id, j.commit_sha, j.timeout_seconds
-            """, manual, claimToken);
+            """;
+
+    private boolean processNext(boolean manual) {
+
+        // A history claim consumes exactly one repository turn, then moves it to
+        // the tail. Leases prevent simultaneous history jobs for the same repository.
+        // Sequence tickets persist across restarts and are shared by backend instances.
+        // Each attempt owns a renewable lease. A stopped process cannot renew it.
+        UUID claimToken = UUID.randomUUID();
+        List<Map<String, Object>> claimed = jdbc.queryForList(CLAIM_SQL, manual, claimToken);
         if (claimed.isEmpty()) {
             return false;
         }
