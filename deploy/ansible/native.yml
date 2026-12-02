@@ -11,6 +11,7 @@
       ansible.builtin.apt:
         name:
           - nginx
+          - apache2-utils
           - openjdk-25-jdk-headless
           - maven
           - postgresql
@@ -159,6 +160,17 @@
         mode: '0600'
       no_log: true
       notify: Restart backend if deployed
+
+    - name: Check for private preview password file
+      ansible.builtin.stat:
+        path: /etc/nginx/gitlapse.htpasswd
+      register: preview_auth
+
+    - name: Require HTTPS for password-protected preview
+      ansible.builtin.assert:
+        that: domain_certificate.stat.exists
+        fail_msg: Install the HTTPS certificate before enabling private preview authentication.
+      when: preview_auth.stat.exists
 
     - name: Configure Nginx
       ansible.builtin.template:

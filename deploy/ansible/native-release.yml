@@ -141,9 +141,16 @@
           retries: 30
           delay: 3
         - name: Verify frontend through Nginx
-          ansible.builtin.uri:
-            url: "{{ health_base_url | default('http://127.0.0.1') }}/"
-            status_code: 200
+          ansible.builtin.command:
+            argv:
+              - curl
+              - --fail
+              - --silent
+              - --show-error
+              - --resolve
+              - "{{ public_hostname | default('gitlapse.dev') }}:443:127.0.0.1"
+              - "https://{{ public_hostname | default('gitlapse.dev') }}/"
+          changed_when: false
         - name: Verify API routing through Nginx
           ansible.builtin.uri:
             url: "{{ health_base_url | default('http://127.0.0.1') }}/health"
