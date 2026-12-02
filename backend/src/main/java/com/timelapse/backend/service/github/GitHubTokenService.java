@@ -1,6 +1,7 @@
 package com.timelapse.backend.service.github;
 
 import com.timelapse.backend.config.GitProperties;
+import com.timelapse.backend.exception.GitHubApiException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -48,7 +49,8 @@ public class GitHubTokenService {
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IllegalStateException("GitHub installation token request failed with HTTP " + response.statusCode());
+            throw new GitHubApiException("GitHub installation token request", response.statusCode(),
+                    response.headers().firstValue("X-GitHub-Request-Id").orElse("unknown"));
         }
         JsonNode root = objectMapper.readTree(response.body());
         String token = root.path("token").asText();
@@ -59,9 +61,10 @@ public class GitHubTokenService {
     }
 
     public String createAppJwt() throws Exception {
+        ensureConfigured();
         Instant now = Instant.now();
         String header = base64Url("{\"alg\":\"RS256\",\"typ\":\"JWT\"}");
-        String payload = base64Url("{\"iat\":" + now.minusSeconds(30).getEpochSecond()
+        String payload = base64Url("{\"iat\":" + now.minusSeconds(60).getEpochSecond()
                 + ",\"exp\":" + now.plusSeconds(540).getEpochSecond()
                 + ",\"iss\":\"" + escapeJson(properties.getAppId()) + "\"}");
         String unsigned = header + "." + payload;

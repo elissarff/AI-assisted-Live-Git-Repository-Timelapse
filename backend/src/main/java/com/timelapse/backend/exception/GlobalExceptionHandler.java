@@ -21,8 +21,15 @@ public class GlobalExceptionHandler {
         return response(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
+    @ExceptionHandler(GitHubApiException.class)
+    public ResponseEntity<Map<String, Object>> handleGitHubApi(GitHubApiException ex) {
+        log.error("{} (GitHub request id: {})", ex.getMessage(), ex.getRequestId());
+        return response(HttpStatus.BAD_GATEWAY, ex.getMessage());
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, Object>> handleConflict(IllegalStateException ex) {
+        log.warn("Backend operation failed: {}", ex.getMessage());
         return response(HttpStatus.CONFLICT, ex.getMessage());
     }
 

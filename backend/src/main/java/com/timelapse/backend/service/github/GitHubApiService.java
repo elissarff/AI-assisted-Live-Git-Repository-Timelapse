@@ -1,8 +1,10 @@
 package com.timelapse.backend.service.github;
 
 import com.timelapse.backend.dto.GitHubInstallationDto;
+import com.timelapse.backend.exception.GitHubApiException;
 import com.timelapse.backend.dto.GitHubRepositoryDto;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -19,9 +21,15 @@ import java.util.List;
 public class GitHubApiService {
     private final GitHubTokenService tokenService;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient = HttpClient.newHttpClient();
+    private final HttpClient httpClient;
 
+    @Autowired
     public GitHubApiService(GitHubTokenService tokenService, ObjectMapper objectMapper) {
+        this(tokenService, objectMapper, HttpClient.newHttpClient());
+    }
+
+    GitHubApiService(GitHubTokenService tokenService, ObjectMapper objectMapper, HttpClient httpClient) {
+        this.httpClient = httpClient;
         this.tokenService = tokenService;
         this.objectMapper = objectMapper;
     }
@@ -102,7 +110,8 @@ public class GitHubApiService {
 
     private void ensureSuccess(HttpResponse<String> response, String operation) {
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IllegalStateException(operation + " failed with HTTP " + response.statusCode());
+            throw new GitHubApiException(operation, response.statusCode(),
+                    response.headers().firstValue("X-GitHub-Request-Id").orElse("unknown"));
         }
     }
 }
