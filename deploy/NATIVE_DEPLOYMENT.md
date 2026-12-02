@@ -144,14 +144,68 @@ Do not request certificates until domain ownership and DNS are confirmed.
 For release health checks after HTTPS is enabled, pass
 `-e health_base_url=https://gitlapse.dev` to `native-release.yml`.
 
-## Optional integrations
+## Private preview access and integration credentials
 
-GitHub App and Gemini credentials have not been copied from the development
-environment. Configure these in `/etc/gitlapse/backend.env` when ready. The
-frontend currently retains its existing development GitHub App installation URL;
-update that production build setting if a separate production GitHub App is used.
-Update the GitHub App webhook and setup URLs for the production domain and match
-the VM webhook secret. Do not post credentials in chat or commit them.
+The production preview uses temporary HTTP Basic authentication while application
+login and per-user repository authorization are not implemented. The password hash
+is stored on the VM in `/etc/nginx/gitlapse.htpasswd` as root:www-data with mode
+0640. The plaintext password is delivered separately in a protected local file;
+it is never committed or stored in GitHub Actions. Do not share this preview
+password: anyone who has it can use the configured GitHub App's repository access.
+
+Nginx requires preview credentials for the website and API. Loopback requests are
+allowed so deployment checks can verify the frontend without copying the preview
+password into CI. `/health`, `/deployment.json`, certificate challenge files, and
+the exact GitHub webhook route remain public. Webhook requests still require a
+valid HMAC signature checked by the backend. API responses use private, no-store
+caching. The release playbook verifies the frontend over HTTPS directly against
+127.0.0.1 using the real hostname and a validated certificate; it does not disable
+TLS verification.
+
+Production GitHub App and Gemini values live in `/etc/gitlapse/backend.env`, owned
+by root with mode 0600. Ansible creates this environment only if it is absent,
+so later deployments preserve these settings. The deploy/.env.production file
+belongs to the older Docker deployment and is not used by the native workflow.
+
+To configure AI from a local environment file:
+
+```bash
+node deploy/configure-integrations.mjs --env-file /absolute/path/to/backend/.env
+```
+
+To configure both GitHub App and AI values, after private preview protection is
+active:
+
+```bash
+node deploy/configure-integrations.mjs --env-file /absolute/path/to/backend/.env --with-github
+```
+
+The helper verifies the App ID against the private key, discovers the App slug,
+and transfers only GITHUB, GEMINI, and AI integration settings over encrypted SSH
+stdin. It preserves the database credentials and the generated production webhook
+secret, handles multiline PEM values, restarts the backend, and checks that the
+running process loaded the values exactly. It restores the previous environment
+if the restart/configuration check fails. Secrets are not printed or included in
+process arguments. `--check` validates the helper's remote script and SSH quoting
+without touching production.
+
+The GitHub App homepage is `https://gitlapse.dev`, its post-installation Setup URL
+is `https://gitlapse.dev/github/setup`, and its webhook is
+`https://gitlapse.dev/api/webhooks/github`. GitHub's webhook secret must match the
+VM's production secret. This App is also used by local development, so its single
+webhook and installation return URL now point to production instead of ngrok or
+localhost.
+
+Environment values for newer AI admission/model-routing features can be present
+before that code is deployed; they do not make uncommitted features available.
+Only committed code successfully deployed by Actions runs in production.
+
+## Moving beyond the private preview
+
+Replace the shared preview gate with application login and per-user installation
+and repository ownership checks before opening private-repository features to
+other users. Removing the password file and rerunning native.yml removes the
+temporary gate; do that only after replacement access controls are verified.
 
 ## Operations
 
