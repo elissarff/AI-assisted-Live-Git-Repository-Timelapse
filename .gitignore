@@ -1,6 +1,7 @@
-.env
+deploy/.env.production
+deploy/ansible/inventory.ini
 **/.env
-**/node_modules/
 **/target/
+**/node_modules/
 **/dist/
-package-lock.json
+.DS_Store
