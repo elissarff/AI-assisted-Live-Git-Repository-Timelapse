@@ -1,3 +1,4 @@
+import ErrorMessage from "../components/ErrorMessage";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getInstallationRepositories } from "../api/github";
@@ -61,7 +62,7 @@ export default function RepositoriesPage() {
     <main className="page">
       <section className="card">
         <h1>Choose a repository</h1>
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorMessage message={error} />}
 
         {!error && repositories.length === 0 && <p>Loading repositories...</p>}
 

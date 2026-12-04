@@ -1,26 +1,35 @@
-import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Commit } from "../../types/git";
+import { FilterDate, FilterSelect } from "../filters/FilterInput";
+import modes from "../filters/filterModes.json";
 import AiExplanation from "./AiExplanation";
-export default function AiRange({repoKey,head,commits,from,to}:{repoKey:string;head:string;commits:Commit[];from:string;to:string}) {
-  const [open,setOpen]=useState(false);
-  const [mode,setMode]=useState("dates");
-  const [start,setStart]=useState(from);const [end,setEnd]=useState(to);
-  const [first,setFirst]=useState(commits[0]?.sha ?? "");const [last,setLast]=useState(head);
-  const dialog=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{setStart(from);setEnd(to);},[from,to]);
-  useEffect(()=>{setFirst(commits[0]?.sha ?? "");setLast(head);setOpen(false);},[repoKey,head]);
-  useEffect(()=>{if(open && dialog.current && !dialog.current.open)dialog.current.showModal();},[open]);
-  return <><button className="ai-action" type="button" onClick={()=>setOpen(true)}>✦ Explain range</button>
-    {open && createPortal(<dialog className="ai-explanation-popover" ref={dialog} aria-label="Explain range" onCancel={()=>setOpen(false)}>
-      <strong>Explain range</strong><button className="ai-close" aria-label="Close range" onClick={()=>setOpen(false)}>×</button>
-      <p><select aria-label="Range type" value={mode} onChange={e=>setMode(e.target.value)}><option value="dates">Dates</option><option value="commits">Commits</option></select></p>
-      {mode==="dates" ? <div className="ai-range-inputs"><label>From<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>To<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></div> : <div className="ai-range-inputs">
-        <label>From<select value={first} onChange={e=>setFirst(e.target.value)}>{commits.map(c=><option key={c.sha} value={c.sha}>{c.sha.slice(0,8)} · {c.message.slice(0,45)}</option>)}</select></label>
-        <label>To<select value={last} onChange={e=>setLast(e.target.value)}>{commits.map(c=><option key={c.sha} value={c.sha}>{c.sha.slice(0,8)} · {c.message.slice(0,45)}</option>)}</select></label>
-      </div>}
-      <p className="ai-muted">{mode==="dates"?"Inclusive dates · UTC":"Changes after From, through To"}</p>
-      <AiExplanation repoKey={repoKey} sha={head} type="PERIOD" from={mode==="dates"?start:undefined} to={mode==="dates"?end:undefined} fromSha={mode==="commits"?first:undefined} toSha={mode==="commits"?last:undefined} label="Explain period" />
-    </dialog>,document.body)}
-  </>;
+type Props = { repoKey: string; head: string; commits: Commit[]; from: string; to: string; onFromChange: (value: string) => void; onToChange: (value: string) => void; panelTarget: HTMLElement | null; actionTarget: HTMLElement | null };
+export default function AiRange({repoKey, head, commits, from, to, onFromChange, onToChange, panelTarget, actionTarget}: Props) {
+  const [mode, setMode] = useState("dates");
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
+  const [highlight, setHighlight] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const complete = mode === "dates" ? !!from && !!to : !!first && !!last;
+  useEffect(() => { setFirst(""); setLast(""); setHighlight(false); }, [repoKey, head]);
+  useEffect(() => { if (complete) setHighlight(false); }, [complete]);
+  useEffect(() => {
+    if (!highlight) return;
+    const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setHighlight(false); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [highlight]);
+  return <div ref={root} className={`ai-range-toolbar${highlight ? " needs-range" : ""}`}>
+    <FilterSelect label={modes.range.label} value={mode} onChange={value => { setMode(value); setHighlight(false); }} options={modes.range.options}/>
+    {mode === "dates" ? <>
+      <FilterDate label={modes.dates.from} value={from} max={to || undefined} onChange={onFromChange} invalid={highlight}/>
+      <FilterDate label={modes.dates.to} value={to} min={from || undefined} onChange={onToChange} invalid={highlight}/>
+    </> : <>
+      <FilterSelect label={modes.commits.from} value={first} onChange={setFirst} invalid={highlight} placeholder={modes.commits.placeholder} options={commits.map(c=>({value:c.sha,label:`${c.sha.slice(0,8)} · ${c.message.slice(0,40)}`}))}/>
+      <FilterSelect label={modes.commits.to} value={last} onChange={setLast} invalid={highlight} placeholder={modes.commits.placeholder} options={commits.map(c=>({value:c.sha,label:`${c.sha.slice(0,8)} · ${c.message.slice(0,40)}`}))}/>
+    </>}
+    {actionTarget && createPortal(<AiExplanation repoKey={repoKey} sha={head} type="PERIOD" from={mode === "dates" ? from : undefined} to={mode === "dates" ? to : undefined} fromSha={mode === "commits" ? first : undefined} toSha={mode === "commits" ? last : undefined} label="Explain range" panelTarget={panelTarget} beforeRequest={() => { setHighlight(!complete); if (!complete) { window.dispatchEvent(new Event("ai-request-range")); requestAnimationFrame(() => root.current?.querySelector<HTMLInputElement | HTMLSelectElement>('label input, label select')?.focus()); } return complete; }} />, actionTarget)}
+    {highlight && <span className="ai-range-hint" role="status">Choose a start and end</span>}
+  </div>;
 }

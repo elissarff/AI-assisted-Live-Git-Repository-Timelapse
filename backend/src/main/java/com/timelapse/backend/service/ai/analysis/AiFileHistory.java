@@ -22,6 +22,10 @@ public class AiFileHistory {
         this.repositories = repositories;
     }
 
+    /*
+    for file evolution:
+        limit at file creation, 20 files changes, 500 visited commits or text-size boundary
+     */
     public String evidence(Path directory, String sha, String path, boolean evolution) throws Exception {
         var text = new StringBuilder("Selected revision: " + sha + "\nSelected file: " + path + "\nCompare against first parent. Rename links are Git similarity matches, not confirmed semantic identity.\n");
         String tracked = path;

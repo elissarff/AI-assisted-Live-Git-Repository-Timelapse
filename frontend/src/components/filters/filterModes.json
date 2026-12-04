@@ -1,0 +1,10 @@
+{
+  "range": {"label":"Range","options":[{"value":"dates","label":"Dates"},{"value":"commits","label":"Commits"}]},
+  "dates": {"from":"From","to":"To","inputType":"date"},
+  "commits": {"from":"From commit","to":"To commit","inputType":"select","placeholder":"Choose commit"},
+  "message": {"label":"Commit message","placeholder":"Search commit messages"},
+  "contributors": {"label":"Contributors","placeholder":"Find contributors"},
+  "category": {"label":"Category","placeholder":"All categories"},
+  "tag": {"label":"Tag","placeholder":"All tags"},
+  "refactoringTypes": {"label":"Refactoring types","placeholder":"Find refactoring types"}
+}

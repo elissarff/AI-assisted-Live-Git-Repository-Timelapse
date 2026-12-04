@@ -81,3 +81,57 @@ The uploaded source shows repository pages, commit/timeline UI, metrics, GitHub 
 ## Suggested first reads
 
 `frontend/src/App.tsx` → `frontend/src/pages/RepositoryPage.tsx` → `frontend/src/api/commits.ts` → `backend/.../controller/CommitController.java` → `backend/.../service/git/GitCommitService.java`.
+
+
+
+
+
+
+
+# Phase 2 integration
+
+The archives contain the **src/** trees only (no Maven `pom.xml` or Gradle build files), so the dependency must be added to the existing backend build file:
+
+```xml
+<dependency>
+  <groupId>com.github.tsantalis</groupId>
+  <artifactId>refactoring-miner</artifactId>
+  <version>3.0.11</version>
+</dependency>
+```
+
+RefactoringMiner may require JitPack as a repository depending on the chosen release/build environment; confirm the artifact coordinates against the project's dependency resolution.
+
+Copy the updated `backend/src` into the backend project. Flyway migration V5 creates analysis jobs and results. The frontend remains unchanged for Phase 2.
+
+REST API (repository UUID in place of `{repoKey}`):
+
+- `GET /api/repositories/{repoKey}/refactorings?limit=50&offset=0` — job summaries.
+- `GET /api/repositories/{repoKey}/refactorings/{sha}` — job and saved results.
+- `POST /api/repositories/{repoKey}/refactorings/{sha}` — explicitly request analysis, even when toggle off.
+- `POST /api/repositories/{repoKey}/refactorings/{sha}/retry` — retry failed analysis.
+
+On Git sync, newly processed commits are queued only when the repository toggle is on. Processing is asynchronous and backed by PostgreSQL. A scheduled worker claims queued jobs. Detector failures and timeouts require an explicit retry; expired leases recover jobs interrupted by a stopped backend. The DB uniqueness constraint avoids duplicate analysis for the same repository/SHA. When the toggle is off, automatic jobs are not claimed. Previously completed results remain readable.
+
+`GET /refactorings/coverage?branch=...` reports existing jobs; `POST /refactorings/history?branch=...` queues missing jobs for that branch. Pending jobs are already queued, so they do not need another history request. Each queue reuses a supervised JVM across commits, with a hard per-commit deadline (`REFACTORING_TIMEOUT_SECONDS`, default 60 seconds, maximum 300) and a Java heap limit (`REFACTORING_MAX_HEAP_MB`, default 768 MB; native allocations are separate). A timed-out or failed process is killed and reaped; the next job starts a replacement worker. Healthy workers remain alive between jobs, avoiding repeated JVM and parser startup. Only fully completed output is persisted; a timeout is never recorded as an empty detection result. Failed jobs do not automatically repeat. The selected commit's Retry with more time button calls `POST /refactorings/{sha}/retry?longer=true` for one explicit attempt with a five-minute deadline. The worker command supports Maven/IDE launches and the executable Spring Boot jar. Migration V7 adds renewable leases so interrupted jobs can be recovered after a restart. Three scheduler threads keep repository polling from starving refactoring dispatch.
+
+## Known limitations / validation
+
+- Process-isolation tests cover a real Java class rename with source locations, forced termination of a hanging worker, and queue continuation after a timeout. Timeouts still mean that analysis of that commit is incomplete; increasing the deadline does not guarantee a result.
+- Merge commits are analyzed explicitly against their first parent, which matches the persisted `parent_sha`. Analysis against every merge parent is not implemented.
+- A configurable history pool (`REFACTORING_HISTORY_WORKERS`, default 2, range 1–8) processes different repositories concurrently. A separate single-thread manual worker reserves capacity for explicit requests. At the default setting, at most three reusable detector JVMs run per backend instance. Migration V9 adds repository leases so only one history job per repository can run at a time across backend instances. History workers claim the history queue; the manual worker claims explicit requests. Repositories are selected by least recent analysis activity, so an older repository backlog cannot monopolize the history worker; the active commit finishes before another repository gets its turn. Database claims and renewable leases prevent duplicate ownership across backend instances. Turning refactoring off prevents new automatic claims; it does not cancel an active analysis.
+- Large initial syncs can enqueue many commits; consider bounded historical backfill and rate limiting before deployment.
+- Authorization is currently the same as existing repository-key endpoints; add user-specific access checks when authentication is introduced.
+
+## Phase 6: method and class evolution
+
+Enable **Refactoring**, select a file, expand **Method and class evolution**, and choose an observed method or class. The timeline follows saved rename, move, extraction, and declaration-change evidence through the selected branch head. Before/after buttons open the exact revision and highlight the saved source range. Extractions appear as branches rather than replacing the source method's identity.
+
+Migration V14 stores revision-specific element identities, source locations, and links to the original detected refactoring. Restart the backend to apply it. Existing completed detections are indexed on demand; opening the panel does not run RefactoringMiner or call an AI model. Use the existing refactoring history analysis controls to analyze missing commits first.
+
+**Detector-confirmed** means RefactoringMiner supplied an unambiguous declaration relationship. **Inferred** links are explicitly distinguished: legacy locations may lack declaration types, and identical source/signature/path at separate observed revisions can suggest continuity without proving every intervening commit. Ambiguous declarations are not arbitrarily paired. Failed and missing analyses remain visible in coverage.
+
+The view covers elements observed in saved structural detections, not every method/class in the repository. It follows at most 500 first-parent commits (including the boundary parent for before locations), so historical views cannot include later or unrelated-branch evidence. Reads and graphs are bounded; unavailable source hashes or exceeded bounds mark the history as potentially incomplete. Index requests process at most 100 saved refactorings, with two concurrent indexing requests per backend instance; the panel automatically loads up to ten batches and offers **Load more history** for additional evidence.
+
+- `GET /api/repositories/{repoKey}/evolution?head={fullSha}&path={filePath}[&elementId={id}]` returns element choices, connected history, and analysis coverage.
+- `POST /api/repositories/{repoKey}/evolution/index?head={fullSha}` indexes a bounded batch of existing completed detections.

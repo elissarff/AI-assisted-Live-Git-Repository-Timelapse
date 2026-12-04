@@ -66,3 +66,9 @@
 @media (max-width:800px)  { .metrics-grid { grid-template-columns:1fr; } }
 
 @media (max-width:800px)  { .metric-wide { grid-column:auto; } }
+
+.commit-bottom-message { min-width:0; max-width:100%; }
+.commit-bottom-title { display:flex; align-items:center; gap:12px; min-width:0; }
+.commit-bottom-title > strong { min-width:0; }
+.commit-bottom-title > .ai-explanation { flex-shrink:0; }
+@media(max-width:700px) { .commit-bottom-title { flex-wrap:wrap; gap:4px 10px; } }

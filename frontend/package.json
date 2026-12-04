@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:categorization": "node --test tests/categorizationRun.test.mjs"
   },
   "dependencies": {
     "ag-charts-community": "^14.2.0",

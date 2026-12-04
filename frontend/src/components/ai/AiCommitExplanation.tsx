@@ -1,3 +1,4 @@
+import ErrorMessage from "../ErrorMessage";
 import { useEffect, useRef, useState } from "react";
 import { requestAiCommitAnalysis, type AiCommitStatus } from "../../api/aiAnalysis";
 import { ApiError } from "../../api/api";
@@ -40,8 +41,8 @@ export default function AiCommitExplanation({ repoKey, sha }: { repoKey: string;
       {a.tags?.length > 0 && <p><strong>Tags:</strong> {a.tags.join(" · ")}</p>}
       <small>AI interpretation; verify against the original Git changes.</small>
     </> : <p role="status">{busy ? "Analyzing commit…" : `Status: ${state.status.toLowerCase().replaceAll("_", " ")}`}</p>}
-    {state.error && <p role="alert">{state.error}</p>}
-    {error && <p role="alert">{error}</p>}
+    {state.error && <ErrorMessage message={state.error} />}
+    {error && <ErrorMessage message={error} />}
     {(state.status === "NOT_REQUESTED" || state.status === "FAILED") && <button disabled={busy} onClick={() => void analyze(state.status === "FAILED")}>{busy ? "Requesting…" : state.status === "FAILED" ? "Retry analysis" : "Analyze commit"}</button>}
   </section>;
 }

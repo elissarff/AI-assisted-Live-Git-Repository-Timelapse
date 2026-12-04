@@ -13,8 +13,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -26,23 +24,22 @@ public class ExplicitAiService {
     private final GitMiningService git;
     private final LlmProvider provider;
     private final ObjectMapper mapper;
-    private final TransactionTemplate transactions;
-    private final int dailyLimit;
+    private final AiRequestAdmission admission;
     private final int fileMaxBytes;
     private final AiFileHistory fileHistory;
+    private final AiRepositoryContext repositoryContext;
 
     public ExplicitAiService(JdbcTemplate jdbc, RepositoryJpaRepository repositories, GitMiningService git,
-            LlmProvider provider, ObjectMapper mapper, PlatformTransactionManager manager,
-            @Value("${app.ai.max-daily-requests:20}") int dailyLimit, AiFileHistory fileHistory,
+            LlmProvider provider, ObjectMapper mapper, AiRequestAdmission admission, AiFileHistory fileHistory, AiRepositoryContext repositoryContext,
             @Value("${app.ai.context.file-max-bytes:48000}") int fileMaxBytes) {
         this.jdbc = jdbc;
         this.repositories = repositories;
         this.git = git;
         this.provider = provider;
         this.mapper = mapper;
-        this.transactions = new TransactionTemplate(manager);
-        this.dailyLimit = dailyLimit;
+        this.admission = admission;
         this.fileHistory = fileHistory;
+        this.repositoryContext = repositoryContext;
         if (fileMaxBytes <= 0) throw new IllegalArgumentException("AI file read limit must be positive");
         this.fileMaxBytes = fileMaxBytes;
     }
@@ -57,6 +54,10 @@ public class ExplicitAiService {
 
     private String profile() {
         return provider.provider() + ":" + provider.model() + ":explicit-v1";
+    }
+
+    private String profile(String type) {
+        return profile() + (type.startsWith("FILE_") ? ":relationships-v1" : "");
     }
 
     static String bounded(String value, int limit) {
@@ -76,7 +77,7 @@ public class ExplicitAiService {
     }
 
     private List<Map<String, Object>> cached(long repo, String type, String key) {
-        return jdbc.queryForList("SELECT result::text AS result FROM ai_context_results WHERE repository_id=? AND target_type=? AND target_key=? AND profile=? ORDER BY id DESC LIMIT 1", repo, type, key, profile());
+        return jdbc.queryForList("SELECT result::text AS result FROM ai_context_results WHERE repository_id=? AND target_type=? AND target_key=? AND profile=? ORDER BY id DESC LIMIT 1", repo, type, key, profile(type));
     }
 
     private JsonNode read(List<Map<String, Object>> rows) throws Exception {
@@ -84,42 +85,28 @@ public class ExplicitAiService {
     }
 
     private void save(long repo, String type, String key, String evidence, JsonNode value) throws Exception {
-        jdbc.update("INSERT INTO ai_context_results(repository_id,target_type,target_key,profile,evidence_hash,result) VALUES (?,?,?,?,?,?::jsonb) ON CONFLICT DO NOTHING", repo, type, key, profile(), hash(evidence), mapper.writeValueAsString(value));
+        save(repo, type, key, evidence, value, null);
     }
 
-    private JsonNode generate(long repo, String instructions, String evidence) throws Exception {
-        // All explicit actions share a transaction-level provider lock: quota check + attempt
-        // reservation are atomic across backend instances. Failed attempts still commit usage.
-        jdbc.execute("SELECT pg_advisory_xact_lock(734921)");
-        Integer used = jdbc.queryForObject("SELECT count(*) FROM ai_usage WHERE provider=? AND created_at>=date_trunc('day',now())", Integer.class, provider.provider());
-        if (dailyLimit <= 0 || (used != null && used >= dailyLimit)) {
-            throw new IllegalStateException("Daily AI limit reached");
-        }
-        jdbc.update("INSERT INTO ai_usage(repository_id,provider,model) VALUES (?,?,?)", repo, provider.provider(), provider.model());
-        return provider.analyze(instructions, evidence);
+    private void save(long repo, String type, String key, String evidence, JsonNode value, String generationModel) throws Exception {
+        jdbc.update("INSERT INTO ai_context_results(repository_id,target_type,target_key,profile,evidence_hash,result,generation_model) VALUES (?,?,?,?,?,?::jsonb,?) ON CONFLICT DO NOTHING", repo, type, key, profile(type), hash(evidence), mapper.writeValueAsString(value), generationModel);
     }
 
-    private Map<String, Object> locked(UUID key, Work work) {
+    private AiGenerationResult generate(long repo, String instructions, String evidence) throws Exception {
+        return generate(repo, instructions, evidence, 2400, AiResponseSchemas.EXPLANATION);
+    }
+
+    private AiGenerationResult generate(long repo, String instructions, String evidence, int maxOutputTokens, Map<String, Object> responseSchema) throws Exception {
+        return admission.generate(repo, instructions, evidence, maxOutputTokens, responseSchema);
+    }
+
+    private Map<String, Object> perform(UUID key, Work work) {
         var r = repo(key);
-        return transactions.execute(status -> {
-            jdbc.execute("SELECT pg_advisory_xact_lock(734921)");
-            try {
-                return work.run(r);
-            } catch (Exception ex) {
-                // Return an error value so an outbound attempt is not rolled back and forgotten.
-                String message = ex.getMessage() == null ? "AI unavailable" : ex.getMessage();
-                if (message.contains("503")) {
-                    message = "AI is busy. Try again shortly."; 
-                }else if (message.contains("429")) {
-                    message = "AI quota reached. Try again later."; 
-                }else if (ex instanceof java.net.http.HttpTimeoutException) {
-                    message = "AI took too long. Try again."; 
-                }else if (ex instanceof java.time.format.DateTimeParseException) {
-                    message = "Choose a valid date range";
-                }
-                return Map.of("status", "FAILED", "error", bounded(message, 600));
-            }
-        });
+        try {
+            return work.run(r);
+        } catch (Exception ex) {
+            return AiRequestAdmission.publicFailure(ex);
+        }
     }
 
     @FunctionalInterface
@@ -134,6 +121,7 @@ public class ExplicitAiService {
         }
     }
 
+    // never calls llm
     public Map<String, Object> classifications(UUID key, String branch) throws Exception {
         var r = repo(key);
         String head = git.getRemoteBranchHead(Path.of(r.getLocalGitDirectory()), branch == null ? r.getDefaultBranch() : branch);
@@ -153,13 +141,15 @@ public class ExplicitAiService {
         return Map.of("status", "COMPLETED", "total", commits.size(), "classified", result.size(), "commits", result);
     }
 
+    // Up to 24 commits, additionally bounded by the serialized evidence byte budget.
+    // reuse explanation or git evidence per commit
     public Map<String, Object> classify(UUID key, String branch) {
-        return locked(key, r -> {
+        return perform(key, r -> {
             var state = classifications(key, branch);
             @SuppressWarnings("unchecked")
             var done = (Map<String, Object>) state.get("commits");
             String head = git.getRemoteBranchHead(Path.of(r.getLocalGitDirectory()), branch == null ? r.getDefaultBranch() : branch);
-            var missing = git.getAllCommits(Path.of(r.getLocalGitDirectory()), head).stream().filter(c -> !done.containsKey(c.sha())).limit(8).toList();
+            var missing = git.getAllCommits(Path.of(r.getLocalGitDirectory()), head).stream().filter(c -> !done.containsKey(c.sha())).limit(AiClassificationEvidence.MAX_COMMITS).toList();
             if (missing.isEmpty()) {
                 return state;
             }
@@ -186,30 +176,48 @@ public class ExplicitAiService {
             if (needed.isEmpty()) {
                 return classifications(key, branch);
             }
-            missing = needed;
-            StringBuilder evidence = new StringBuilder();
-            for (var commit : missing) {
-                evidence.append("SHA: ").append(commit.sha()).append("\n").append(commitEvidence(r, commit.sha(), 1800)).append("\n");
-            }
-            JsonNode response = generate(r.getId(), "Classify each supplied commit. Return JSON {commits:[{sha,summary,category,tags}]}. Exactly one entry per supplied SHA, no extra entries. summary is factual, at most 300 characters. tags contains at most 6 short strings. category must be one of " + CATEGORIES + ". Classification only, no detailed explanation.", evidence.toString());
-            var entries = response.path("commits");
-            if (!entries.isArray() || entries.size() != missing.size()) {
-                throw new IllegalArgumentException("Incomplete classification response; retry");
-            }
-            Set<String> expected = new HashSet<>();
-            missing.forEach(c -> expected.add(c.sha()));
-            for (var entry : entries) {
-                if (!expected.remove(entry.path("sha").asText())) {
-                    throw new IllegalArgumentException("Unexpected classification SHA");
+            String batchKey = "CLASSIFY:balanced-v2:" + profile() + ":" + head + ":"
+                    + needed.stream().map(c -> c.sha()).collect(java.util.stream.Collectors.joining(","));
+            return admission.execute(r.getId(), batchKey, "CLASSIFY", () -> {
+                var current = classifications(key, branch);
+                @SuppressWarnings("unchecked")
+                var currentDone = (Map<String, Object>) current.get("commits");
+                needed.removeIf(c -> currentDone.containsKey(c.sha()));
+                if (needed.isEmpty()) return current;
+                StringBuilder evidence = new StringBuilder();
+                var selected = new ArrayList<com.timelapse.backend.dto.CommitDto>();
+                int bytes = 0;
+                for (var commit : needed) {
+                    String entry = "SHA: " + commit.sha() + "\n" + AiClassificationEvidence.build(
+                            git.getCommitDetail(Path.of(r.getLocalGitDirectory()), commit.sha())) + "\n";
+                    int size = entry.getBytes(StandardCharsets.UTF_8).length;
+                    if (bytes + size > AiClassificationEvidence.MAX_BATCH_BYTES) break;
+                    evidence.append(entry);
+                    selected.add(commit);
+                    bytes += size;
                 }
-                text(entry, "summary", 600);
-                category(entry);
-                tags(entry);
-            }
-            for (var entry : entries) {
-                save(r.getId(), "CLASSIFY", entry.path("sha").asText(), evidence.toString(), entry);
-            }
-            return classifications(key, branch);
+                if (selected.isEmpty()) throw new IllegalArgumentException("Commit evidence exceeds the classification budget");
+                AiGenerationResult generated = generate(r.getId(), "Classify each supplied commit independently from its Git evidence. Return JSON {commits:[{sha,summary,category,tags}]}. Exactly one entry per supplied SHA, no extra entries. summary is factual, at most 300 characters. tags contains at most 6 short strings. category must be one of " + CATEGORIES + ". Weigh actual additions/deletions and file roles alongside the message; do not assume intent from a message or filename alone. Evidence samples are partial; avoid claims about omitted code. Classification only, no detailed explanation.", evidence.toString(), AiClassificationEvidence.OUTPUT_TOKENS, AiResponseSchemas.CLASSIFICATION);
+                var entries = generated.result().path("commits");
+                if (!entries.isArray() || entries.size() != selected.size()) {
+                    throw new IllegalArgumentException("Incomplete classification response; retry");
+                }
+                Set<String> expected = new HashSet<>();
+                selected.forEach(c -> expected.add(c.sha()));
+                for (var entry : entries) {
+                    if (!expected.remove(entry.path("sha").asText())) {
+                        throw new IllegalArgumentException("Unexpected classification SHA");
+                    }
+                    text(entry, "summary", 300);
+                    category(entry);
+                    tags(entry);
+                    if (entry.path("tags").size() > 6) throw new IllegalArgumentException("Too many classification tags");
+                }
+                for (var entry : entries) {
+                    save(r.getId(), "CLASSIFY", entry.path("sha").asText(), evidence.toString(), entry, generated.model());
+                }
+                return classifications(key, branch);
+            });
         });
     }
 
@@ -225,7 +233,7 @@ public class ExplicitAiService {
         if (!Set.of("COMMIT", "FILE_SNAPSHOT", "REPOSITORY", "PERIOD", "FILE_CHANGE", "FILE_EVOLUTION").contains(type)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported explanation");
         }
-        return locked(key, r -> {
+        return perform(key, r -> {
             sha(r, sha);
             if (type.startsWith("FILE_") && (path == null || path.isBlank() || path.startsWith("/") || Arrays.asList(path.split("/")).contains(".."))) {
                 throw new IllegalArgumentException("Invalid file path");
@@ -255,89 +263,106 @@ public class ExplicitAiService {
             if (!hit.isEmpty()) {
                 return Map.of("status", "COMPLETED", "analysis", plain(read(hit)));
             }
-            String evidence;
             if (type.equals("COMMIT")) {
                 // Reuse compatible explanations generated before the explicit-action redesign.
                 var legacy = jdbc.queryForList("SELECT a.result::text AS result FROM ai_analyses a JOIN ai_analysis_profiles p ON p.id=a.profile_id WHERE a.repository_id=? AND a.target_type='COMMIT' AND a.target_key=? AND p.provider=? AND p.model=? ORDER BY a.id DESC LIMIT 1", r.getId(), sha, provider.provider(), provider.model());
                 if (!legacy.isEmpty()) {
                     return Map.of("status", "COMPLETED", "analysis", plain(read(legacy)));
                 }
-                evidence = commitEvidence(r, sha, 12000);
-                var classification = cached(r.getId(), "CLASSIFY", sha);
-                if (!classification.isEmpty()) {
-                    evidence += "\nPrior classification (verify against Git): " + bounded((String) classification.get(0).get("result"), 1200);
-                }
-            } else if (type.equals("FILE_CHANGE") || type.equals("FILE_EVOLUTION")) {
-                evidence = fileHistory.evidence(Path.of(r.getLocalGitDirectory()), sha, path, type.equals("FILE_EVOLUTION"));
-            } else if (type.equals("FILE_SNAPSHOT")) {
-                var file = git.getFileContent(Path.of(r.getLocalGitDirectory()), sha, path, fileMaxBytes);
-                if (file.binary()) {
-                    throw new IllegalArgumentException("Binary files cannot be explained");
-                }
-                evidence = "Revision: " + sha + "\nFile: " + path + "\n" + bounded(file.content(), 12000);
-            } else if (type.equals("PERIOD")) {
-                var commits = (range ? git.getCommitsBetween(Path.of(r.getLocalGitDirectory()), fromSha, toSha) : git.getAllCommits(Path.of(r.getLocalGitDirectory()), sha)).stream().filter(c -> {
-                    var date = c.timestamp().atZone(java.time.ZoneOffset.UTC).toLocalDate();
-                    return (start == null || !date.isBefore(start)) && (end == null || !date.isAfter(end));
-                }).toList();
-                if (commits.isEmpty()) {
-                    throw new IllegalArgumentException("No commits in this period");
-                }
-                StringBuilder context = new StringBuilder("Repository: " + r.getName() + "\nBranch head: " + sha + "\nScope: " + (range ? "Commits (start excluded, end included): " + fromSha + " to " + toSha : "Inclusive UTC dates: " + start + " to " + end) + "\nMatching commits: " + commits.size() + "\n");
-                var selected = commits.reversed().stream().limit(30).toList();
-                context.append("Evidence covers the latest ").append(selected.size()).append(" matching commits. Disclose if this is a partial sample.\n");
-                for (var c : selected) {
-                    context.append("SHA: ").append(c.sha()).append(" Date: ").append(c.timestamp()).append("\n");
-                    var summary = cached(r.getId(), "CLASSIFY", c.sha());
-                    if (!summary.isEmpty()) {
-                        context.append("Cached classification (verify against Git): ").append(bounded((String) summary.get(0).get("result"), 400)).append("\n");
+            }
+            return admission.execute(r.getId(), profile(type) + ":" + type + ":" + target, "EXPLAIN", () -> {
+                var existing = cached(r.getId(), type, target);
+                if (!existing.isEmpty()) return Map.of("status", "COMPLETED", "analysis", plain(read(existing)));
+                String evidence;
+                if (type.equals("COMMIT")) {
+                    evidence = commitEvidence(r, sha, 12000);
+                    var classification = cached(r.getId(), "CLASSIFY", sha);
+                    if (!classification.isEmpty()) {
+                        evidence += "\nPrior classification (verify against Git): " + bounded((String) classification.get(0).get("result"), 1200);
                     }
-                    context.append(commitEvidence(r, c.sha(), 350)).append("\n");
-                }
-                evidence = bounded(context.toString(), 16000);
-            } else {
-                var tree = git.getRepositoryTree(Path.of(r.getLocalGitDirectory()), sha);
-                StringBuilder context = new StringBuilder("Repository: " + r.getName() + "\nRevision: " + sha + "\nPaths:\n");
-                paths(tree.root(), context);
-                for (String readme : List.of("README.md", "README", "readme.md")) {
-                    try {
-                        var file = git.getFileContent(Path.of(r.getLocalGitDirectory()), sha, readme, fileMaxBytes);
-                        if (!file.binary()) {
-                            context.append("\nREADME:\n").append(bounded(file.content(), 5000));
-
+                } else if (type.equals("FILE_CHANGE") || type.equals("FILE_EVOLUTION")) {
+                    evidence = fileHistory.evidence(Path.of(r.getLocalGitDirectory()), sha, path, type.equals("FILE_EVOLUTION"))
+                            + "\nThe following related-code context applies ONLY at the selected revision, not to earlier revisions or the parent.\n"
+                            + repositoryContext.evidence(Path.of(r.getLocalGitDirectory()), sha, path);
+                } else if (type.equals("FILE_SNAPSHOT")) {
+                    var file = git.getFileContent(Path.of(r.getLocalGitDirectory()), sha, path, fileMaxBytes);
+                    if (file.binary()) {
+                        throw new IllegalArgumentException("Binary files cannot be explained");
+                    }
+                    evidence = "Revision: " + sha + "\nFile: " + path + "\n" + selectedFileEvidence(file.content())
+                            + repositoryContext.evidence(Path.of(r.getLocalGitDirectory()), sha, path);
+                } else if (type.equals("PERIOD")) {
+                    var commits = (range ? git.getCommitsBetween(Path.of(r.getLocalGitDirectory()), fromSha, toSha) : git.getAllCommits(Path.of(r.getLocalGitDirectory()), sha)).stream().filter(c -> {
+                        var date = c.timestamp().atZone(java.time.ZoneOffset.UTC).toLocalDate();
+                        return (start == null || !date.isBefore(start)) && (end == null || !date.isAfter(end));
+                    }).toList();
+                    if (commits.isEmpty()) {
+                        throw new IllegalArgumentException("No commits in this period");
+                    }
+                    StringBuilder context = new StringBuilder("Repository: " + r.getName() + "\nBranch head: " + sha + "\nScope: " + (range ? "Commits (start excluded, end included): " + fromSha + " to " + toSha : "Inclusive UTC dates: " + start + " to " + end) + "\nMatching commits: " + commits.size() + "\n");
+                    var selected = commits.reversed().stream().limit(30).toList();
+                    context.append("Evidence covers the latest ").append(selected.size()).append(" matching commits. Disclose if this is a partial sample.\n");
+                    for (var c : selected) {
+                        context.append("SHA: ").append(c.sha()).append(" Date: ").append(c.timestamp()).append("\n");
+                        var summary = cached(r.getId(), "CLASSIFY", c.sha());
+                        if (!summary.isEmpty()) {
+                            context.append("Cached classification (verify against Git): ").append(bounded((String) summary.get(0).get("result"), 400)).append("\n");
                         }
-                        break;
-                    } catch (Exception ignored) {
-                        /* README is optional evidence. */ }
-                }
-                context.append("\nCached commit context:\n");
-                for (var c : git.getAllCommits(Path.of(r.getLocalGitDirectory()), sha).reversed().stream().limit(12).toList()) {
-                    var summary = cached(r.getId(), "CLASSIFY", c.sha());
-                    context.append(c.sha()).append(" ").append(bounded(c.message(), 160));
-                    if (!summary.isEmpty()) {
-                        context.append(" ").append(bounded((String) summary.get(0).get("result"), 450));
+                        context.append(commitEvidence(r, c.sha(), 350)).append("\n");
                     }
-                    context.append("\n");
+                    evidence = bounded(context.toString(), 16000);
+                } else {
+                    var tree = git.getRepositoryTree(Path.of(r.getLocalGitDirectory()), sha);
+                    StringBuilder context = new StringBuilder("Repository: " + r.getName() + "\nRevision: " + sha + "\nPaths:\n");
+                    paths(tree.root(), context);
+                    for (String readme : List.of("README.md", "README", "readme.md")) {
+                        try {
+                            var file = git.getFileContent(Path.of(r.getLocalGitDirectory()), sha, readme, fileMaxBytes);
+                            if (!file.binary()) {
+                                context.append("\nREADME:\n").append(bounded(file.content(), 5000));
+
+                            }
+                            break;
+                        } catch (Exception ignored) {
+                            /* README is optional evidence. */ }
+                    }
+                    context.append("\nCached commit context:\n");
+                    for (var c : git.getAllCommits(Path.of(r.getLocalGitDirectory()), sha).reversed().stream().limit(12).toList()) {
+                        var summary = cached(r.getId(), "CLASSIFY", c.sha());
+                        context.append(c.sha()).append(" ").append(bounded(c.message(), 160));
+                        if (!summary.isEmpty()) {
+                            context.append(" ").append(bounded((String) summary.get(0).get("result"), 450));
+                        }
+                        context.append("\n");
+                    }
+                    evidence = bounded(context.toString(), 16000);
                 }
-                evidence = bounded(context.toString(), 16000);
-            }
-            JsonNode result = generate(r.getId(), "Explain this " + type + " from the supplied evidence only. For FILE_SNAPSHOT describe the file role and behavior. For FILE_CHANGE explain only the selected file patch and its effect, including additions/deletions/renames. For FILE_EVOLUTION describe chronological changes across the supplied file history and cite commit SHA prefixes; disclose bounded history and uncertain rename links. For a repository describe purpose, organization and supported workflows; disclose partial evidence. For a PERIOD synthesize themes and changes across the supplied commits within the date bounds, not a single commit; state when the sample is partial. Return JSON with nonempty summary,purpose,significance,category,affectedComponents (string array),tags (string array). Category must be one of " + CATEGORIES + ". Be concise, do not invent behavior.", evidence);
-            for (String field : List.of("summary", "purpose", "significance")) {
-                text(result, field, 2500);
-            }
-            category(result);
-            tags(result);
-            if (!result.path("affectedComponents").isArray() || result.path("affectedComponents").size() > 20) {
-                throw new IllegalArgumentException("Invalid components");
-            }
-            for (var value : result.path("affectedComponents")) {
-                if (!value.isTextual() || value.asText().length() > 160) {
-                    throw new IllegalArgumentException("Invalid component");
+                AiGenerationResult generated = generate(r.getId(), "Explain this " + type + " from the supplied evidence only. For FILE_SNAPSHOT describe the file role and behavior. For FILE_CHANGE explain only the selected file patch and its effect, including additions/deletions/renames. For FILE_EVOLUTION describe chronological changes across the supplied file history and cite commit SHA prefixes; disclose bounded history and uncertain rename links. For a repository describe purpose, organization and supported workflows; disclose partial evidence. For a PERIOD synthesize themes and changes across the supplied commits within the date bounds, not a single commit; state when the sample is partial. Return JSON with nonempty summary,purpose,significance,category,affectedComponents (string array),tags (string array). Category must be one of " + CATEGORIES + ". For file explanations, cite supplied path:Lnumber references when describing relationships. Treat lexical matches as candidates, not proof of calls. Distinguish observed code from inferred intent. Related snippets apply only at their labeled revision; never project selected-revision context into earlier history. Disclose partial retrieval and unresolved dependencies. Be concise, do not invent behavior.", evidence);
+                JsonNode result = generated.result();
+                for (String field : List.of("summary", "purpose", "significance")) {
+                    text(result, field, 2500);
                 }
-            }
-            save(r.getId(), type, target, evidence, result);
-            return Map.of("status", "COMPLETED", "analysis", plain(result));
+                category(result);
+                tags(result);
+                if (!result.path("affectedComponents").isArray() || result.path("affectedComponents").size() > 20) {
+                    throw new IllegalArgumentException("Invalid components");
+                }
+                for (var value : result.path("affectedComponents")) {
+                    if (!value.isTextual() || value.asText().length() > 160) {
+                        throw new IllegalArgumentException("Invalid component");
+                    }
+                }
+                save(r.getId(), type, target, evidence, result, generated.model());
+                return Map.of("status", "COMPLETED", "analysis", plain(result));
+            });
         });
+    }
+
+    private String selectedFileEvidence(String content) {
+        StringBuilder numbered = new StringBuilder();
+        String[] lines = bounded(content, 12000).split("\\R", -1);
+        for (int i = 0; i < lines.length; i++) numbered.append("L").append(i + 1).append(": ").append(lines[i]).append('\n');
+        return AiRepositoryContext.utf8Bounded(numbered.toString(), 16000);
     }
 
     private void paths(com.timelapse.backend.dto.RepositoryTreeNodeDto node, StringBuilder result) {
@@ -352,6 +377,7 @@ public class ExplicitAiService {
         }
     }
 
+    // commit mssg + file changes
     private String commitEvidence(RepositoryEntity r, String sha, int limit) throws Exception {
         var d = git.getCommitDetail(Path.of(r.getLocalGitDirectory()), sha);
         StringBuilder b = new StringBuilder("Message: " + bounded(d.message(), 700) + "\n");

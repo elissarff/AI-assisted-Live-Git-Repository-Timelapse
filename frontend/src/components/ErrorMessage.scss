@@ -1,0 +1,6 @@
+.error-message { display:inline-flex; max-width:100%; vertical-align:middle; }
+.error-message > .error-message-surface { display:inline-block; box-sizing:border-box; max-width:100%; margin:0; padding:4px 8px; border:0; border-radius:5px; background:#fef2f2; color:#b91c1c; font:inherit; font-size:.78rem; font-weight:500; line-height:1.45; text-align:left; white-space:normal; overflow-wrap:anywhere; box-shadow:none; }
+.error-message > button.error-message-surface { cursor:pointer; }
+.error-message > button.error-message-surface:hover:not(:disabled) { background:#fee2e2; }
+.error-message > button.error-message-surface:focus-visible { outline:2px solid #dc2626; outline-offset:2px; }
+.error-message > button.error-message-surface:disabled { cursor:wait; opacity:.65; }
