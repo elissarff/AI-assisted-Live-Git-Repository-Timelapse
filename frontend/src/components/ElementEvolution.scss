@@ -1,0 +1,21 @@
+.element-evolution{border-block:1px solid #e2e8f0;margin:10px 0 16px;color:#334155}
+.element-evolution-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 0}
+.element-evolution-toggle{border:0;background:none;color:#1d4ed8;font:inherit;font-weight:650;cursor:pointer;padding:2px 0}
+.element-evolution-heading>span,.element-evolution-note,.element-evolution-coverage{font-size:.78rem;color:#64748b}
+.element-evolution-body{padding-bottom:12px}
+.element-evolution-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.element-evolution-controls label{display:flex;gap:8px;align-items:center;min-width:0;flex:1;font-size:.85rem}
+.element-evolution-controls select{min-width:0;width:100%;max-width:700px}
+.element-evolution button:not(.element-evolution-toggle),.element-evolution select{border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:6px 9px;color:#334155;font:inherit;font-size:.8rem;cursor:pointer}
+.element-evolution button:focus-visible,.element-evolution select:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.element-evolution-timeline{list-style:none;margin:14px 0 0 8px;padding:0 0 0 18px;max-height:460px;overflow:auto}
+.element-evolution-timeline li{border-left:3px solid #2563eb;padding:0 12px 18px;margin-left:-12px}
+.element-evolution-timeline li.is-inferred{border-left:3px dotted #a16207}
+.element-evolution-event{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.element-confidence{font-size:.7rem;color:#1d4ed8;background:#eff6ff;border-radius:4px;padding:3px 6px}
+.is-inferred .element-confidence{color:#854d0e;background:#fffbeb}
+.element-evolution-timeline p,.element-evolution-timeline details{font-size:.8rem;margin:6px 0;overflow-wrap:anywhere}
+.element-evolution-locations{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.element-evolution-locations button{display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0;flex:1 1 220px}
+.element-evolution-locations span,.element-evolution-locations code{overflow-wrap:anywhere}
+.element-evolution-locations small{color:#64748b}

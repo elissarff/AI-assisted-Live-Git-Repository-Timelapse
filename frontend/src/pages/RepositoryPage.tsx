@@ -6,6 +6,8 @@ import { getRepository, syncRepository } from "../api/repositories";
 import { getBranches, getCommit, getCommits, getFile, getTree, getMetricSummary, getMetric, type MetricName, type MetricSummary } from "../api/commits";
 import RepositoryTree from "../components/RepositoryTree";
 import FileDiff from "../components/FileDiff";
+import ElementEvolution from "../components/ElementEvolution";
+import type { EvolutionNode } from "../types/evolution";
 import TimeLine from "../components/TimeLine";
 import TimelineFilters from "../components/TimelineFilters";
 import ErrorFlag from "../components/ErrorFlag";
@@ -76,7 +78,8 @@ export default function RepositoryPage() {
   const [refactoringJob, setRefactoringJob] = useState<RefactoringJob | null>(null);
   const [refactoringLoading, setRefactoringLoading] = useState(false);
   const [refactoringError, setRefactoringError] = useState<string | null>(null);
-  const [focus, setFocus] = useState<{sha:string;path:string;line:number;side:"before"|"after"}|null>(null);
+  const [focus, setFocus] = useState<{sha:string;path:string;line:number;endLine?:number;side:"before"|"after"}|null>(null);
+  const [evolutionSelectionToken, setEvolutionSelectionToken] = useState(0);
   const [repository, setRepository] = useState<Repository | null>(null);
   const [commits, setCommits] = useState<Commit[]>([]);
   const [branches, setBranches] = useState<string[]>([]);
@@ -318,7 +321,7 @@ export default function RepositoryPage() {
   const currentRefactorings = showRefactorings && refactoringJob?.commit_sha === selected?.sha && refactoringJob?.status === "COMPLETED" ? (refactoringJob.refactorings ?? []).filter(r => selectedRefactoringTypes.length === 0 || selectedRefactoringTypes.includes(r.type)) : [];
   const refactoredPaths = [...new Set(currentRefactorings.flatMap(r=>[...r.before_locations,...r.after_locations].map(l=>l.filePath).filter((v):v is string=>Boolean(v))))];
   const refactoringTypesByPath = Object.fromEntries(refactoredPaths.map(path => [path, [...new Set(currentRefactorings.filter(r => [...r.before_locations, ...r.after_locations].some(l => l.filePath === path)).map(r => r.type))]]));
-  const highlightsForFile = (path:string) => currentRefactorings.flatMap(r=>[...r.before_locations.map(l=>({...l,side:"before" as const})),...r.after_locations.map(l=>({...l,side:"after" as const}))]).filter(l=>l.filePath===path && l.startLine != null).map(l=>({startLine:l.startLine!,endLine:l.endLine ?? l.startLine!,side:l.side}));
+  const highlightsForFile = (path:string) => [...(focus && focus.path === path && focus.sha === selected?.sha ? [{startLine:focus.line,endLine:focus.endLine ?? focus.line,side:"after" as const}] : []), ...currentRefactorings.flatMap(r=>[...r.before_locations.map(l=>({...l,side:"before" as const})),...r.after_locations.map(l=>({...l,side:"after" as const}))]).filter(l=>l.filePath===path && l.startLine != null).map(l=>({startLine:l.startLine!,endLine:l.endLine ?? l.startLine!,side:l.side}))];
   const loadHistory = useCallback(async (repositoryId: string, preferSha?: string) => {
     const history = await getCommits(repositoryId, branch || undefined);
     setCommits(history);
@@ -442,12 +445,28 @@ export default function RepositoryPage() {
   // commits changes the version being displayed, not which file the user chose.
   const openFile = useCallback((node: RepositoryTreeNode, explicitChange?: FileChange) => {
     if (node.type === "DIRECTORY") return;
+    setEvolutionSelectionToken(value => value + 1);
+    setFocus(null);
     setSelectedPath(node.path);
     setDisplayedFileFrame(previous => previous?.path === node.path ? previous : null);
     setSelectedChange(explicitChange ?? null);
   }, []);
 
+  const navigateEvolution = (node: EvolutionNode) => {
+    const target = commits.findIndex(commit => commit.sha === node.sha);
+    if (target < 0) { setError("This revision is unavailable in the loaded branch history."); return; }
+    setPlaying(false);
+    if (!filteredIndices.includes(target)) {
+      setAuthors([]); setFromDate(""); setToDate(""); setMessageQuery("");
+      setOnlyRefactoringCommits(false); setSelectedRefactoringTypes([]); setAiCategory(""); setAiTag("");
+    }
+    setIndex(target); setSelectedPath(node.filePath); setSelectedChange(null);
+    setDisplayedFileFrame(previous => previous?.path === node.filePath && previous.sha === node.sha ? previous : null);
+    setFocus({sha:node.sha,path:node.filePath,line:node.startLine,endLine:node.endLine,side:"after"});
+  };
+
   const backToTree = () => {
+    setFocus(null);
     updateTreeWidth(treeWidthRef.current || 25);
     setSelectedPath(null);
     setSelectedChange(null);
@@ -652,17 +671,18 @@ export default function RepositoryPage() {
                   {repoKey && selected && <AiFileMenu repoKey={repoKey} sha={selected.sha} path={selectedPath} />}
                   {selectedPath && <button type="button" className="secondary-button clear-file" onClick={backToTree}>Back to tree</button>}
                 </div>
+                {showRefactorings && repoKey && historyHeadSha && <ElementEvolution key={`${repoKey}:${historyHeadSha}:${evolutionSelectionToken}`} repoKey={repoKey} head={historyHeadSha} path={selectedPath} onNavigate={navigateEvolution} />}
                 {displayedFileFrame?.path === selectedPath ? (
                   <div className="file-frame-content" aria-busy={loadingFrame || loadingFile || displayedFileFrame.sha !== selected?.sha}>
                     {displayedFileFrame.change ? (
                       <>
                         <p className="muted"><strong>{displayedFileFrame.change.changeType}</strong> · +{displayedFileFrame.change.additions} / -{displayedFileFrame.change.deletions}
                         {displayedFileFrame.change.changeType === "RENAME" && displayedFileFrame.change.oldPath ? ` · from ${displayedFileFrame.change.oldPath}` : ""}</p>
-                        <FileDiff path={selectedPath ?? undefined} highlights={highlightsForFile(selectedPath)} refactorings={currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath))} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} change={displayedFileFrame.change} beforeContent={displayedFileFrame.before?.content} afterContent={displayedFileFrame.after?.content} />
+                        <FileDiff path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} change={displayedFileFrame.change} beforeContent={displayedFileFrame.before?.content} afterContent={displayedFileFrame.after?.content} />
                       </>
                     ) : displayedFileFrame.after ? (
                       <><p className="muted">Unchanged in this commit · {displayedFileFrame.after.size} bytes · {displayedFileFrame.after.commitSha.slice(0, 12)}</p>
-                      <FileDiff path={selectedPath ?? undefined} highlights={highlightsForFile(selectedPath)} refactorings={currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath))} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} content={displayedFileFrame.after.content} binary={displayedFileFrame.after.binary} /></>
+                      <FileDiff path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} content={displayedFileFrame.after.content} binary={displayedFileFrame.after.binary} /></>
                     ) : displayedFileFrame.unavailable ? (
                       <div className="file-unavailable"><h3>File unavailable at this commit</h3><p className="muted">Playback will continue and the file will appear when it exists.</p></div>
                     ) : <p className="muted">No file content at this commit.</p>}

@@ -43,6 +43,11 @@ class RefactoringDetectorTest {
             .orElseThrow(() -> new AssertionError("Expected class rename, received " + result.detections()));
         assertTrue(rename.beforeLocations().toString().contains("Before.java"));
         assertTrue(rename.afterLocations().toString().contains("After.java"));
+        var links = new ElementEvolutionProjector().project(rename.type(), rename.beforeLocations(), rename.afterLocations());
+        assertEquals(1, links.size(), "Real detector declarations must produce an evolution link: " + rename);
+        assertEquals("CLASS", links.getFirst().before().kind());
+        assertEquals("CONFIRMED", links.getFirst().confidence());
+
     }
 
     @Test

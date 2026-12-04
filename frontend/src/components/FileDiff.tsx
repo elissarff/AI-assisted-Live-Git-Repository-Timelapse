@@ -13,6 +13,7 @@ type Props = {
   refactorings?: DetectedRefactoring[];
   highlights?: Array<{startLine: number; endLine: number; side: "before" | "after"}>;
   focusLine?: number;
+  focusEndLine?: number;
   focusSide?: "before" | "after";
 };
 type Mark = "add" | "delete" | "context";
@@ -90,7 +91,7 @@ function sourceExcerpt(source: string | undefined | null, start?: number, end?: 
   return splitLines(source).slice(start - 1, Math.min(end ?? start, start + 11)).map((line, i) => `${start + i}  ${line}`).join("\n");
 }
 
-function FileDiff({ change, content, beforeContent, afterContent, binary, path, highlights = [], refactorings = [], focusLine, focusSide = "after" }: Props) {
+function FileDiff({ change, content, beforeContent, afterContent, binary, path, highlights = [], refactorings = [], focusLine, focusEndLine, focusSide = "after" }: Props) {
   const [mode, setMode] = useState<"code" | "diff">("diff");
   const [expandedRefactoring, setExpandedRefactoring] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -102,10 +103,15 @@ function FileDiff({ change, content, beforeContent, afterContent, binary, path, 
     return splitLines(raw).map((text, i): Row => ({ kind: "context", text, newNo: i + 1 }));
   }, [mode, canDiff, change, beforeContent, afterContent, content, raw]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focusLine != null) setMode("code"); }, [focusLine, focusSide, path]);
   useEffect(() => {
     if (focusLine == null) return;
-    scrollRef.current?.querySelector(`[data-source-line="${focusSide}-${focusLine}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollRef.current?.querySelector(`[data-${focusSide}-line="${focusLine}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [focusLine, focusSide, rows]);
+  const focusedRow = (row: Row) => {
+    const line = focusSide === "before" ? row.oldNo : row.newNo;
+    return focusLine != null && line != null && line >= focusLine && line <= (focusEndLine ?? focusLine);
+  };
   const rawLines = splitLines(raw);
   const loc = rawLines.filter(line => line.trim()).length;
   const size = new TextEncoder().encode(raw).length;
@@ -178,7 +184,7 @@ function FileDiff({ change, content, beforeContent, afterContent, binary, path, 
     {mode === "diff" && canDiff && <div className="code-viewer-legend"><span><b className="legend-add">+</b> Added</span><span><b className="legend-delete">−</b> Removed</span></div>}
     {isBinary ? <div className="code-viewer-empty">Binary file preview is unavailable.</div> :
       <div ref={scrollRef} className="code-viewer-scroll" role="table" aria-label={mode === "diff" ? "File changes" : "File source code"}>
-        {rows.length ? rows.map((row, i) => <div onClick={() => { const match=refactorings.find(r=>[...r.before_locations.map(l=>({...l,side:"before"})),...r.after_locations.map(l=>({...l,side:"after"}))].some(l=>{const no=l.side==="before"?row.oldNo:row.newNo;return no!=null && no>=(l.startLine??Infinity) && no<=(l.endLine??l.startLine??-1) && (l.filePath===displayPath || l.filePath===change?.oldPath);}));if(match)setExpandedRefactoring(expandedRefactoring===match.id?null:match.id);}} role="row" title={highlights.some(h => (h.side === "before" ? row.oldNo : row.newNo) != null && (h.side === "before" ? row.oldNo! : row.newNo!) >= h.startLine && (h.side === "before" ? row.oldNo! : row.newNo!) <= h.endLine) ? "Refactoring detected here — click to inspect" : undefined} className={`code-viewer-line code-viewer-${row.kind} ${highlights.some(h => (h.side === "before" ? row.oldNo : row.newNo) != null && (h.side === "before" ? row.oldNo! : row.newNo!) >= h.startLine && (h.side === "before" ? row.oldNo! : row.newNo!) <= h.endLine) ? "code-viewer-refactored" : ""}`} data-source-line={`${row.oldNo != null ? "before" : "after"}-${row.oldNo ?? row.newNo}`} key={i}>
+        {rows.length ? rows.map((row, i) => <div onClick={() => { const match=refactorings.find(r=>[...r.before_locations.map(l=>({...l,side:"before"})),...r.after_locations.map(l=>({...l,side:"after"}))].some(l=>{const no=l.side==="before"?row.oldNo:row.newNo;return no!=null && no>=(l.startLine??Infinity) && no<=(l.endLine??l.startLine??-1) && (l.filePath===displayPath || l.filePath===change?.oldPath);}));if(match)setExpandedRefactoring(expandedRefactoring===match.id?null:match.id);}} role="row" title={highlights.some(h => (h.side === "before" ? row.oldNo : row.newNo) != null && (h.side === "before" ? row.oldNo! : row.newNo!) >= h.startLine && (h.side === "before" ? row.oldNo! : row.newNo!) <= h.endLine) ? "Highlighted source range" : undefined} className={`code-viewer-line code-viewer-${row.kind} ${focusedRow(row) ? "code-viewer-focused-element" : ""} ${highlights.some(h => (h.side === "before" ? row.oldNo : row.newNo) != null && (h.side === "before" ? row.oldNo! : row.newNo!) >= h.startLine && (h.side === "before" ? row.oldNo! : row.newNo!) <= h.endLine) ? "code-viewer-refactored" : ""}`} data-before-line={row.oldNo} data-after-line={row.newNo} key={i}>
           <span className="code-viewer-line-number">{row.oldNo ?? row.newNo ?? ""}</span>
           <span className="code-viewer-line-marker">{mode === "diff" ? row.kind === "add" ? "+" : row.kind === "delete" ? "−" : "" : ""}</span>
           <code>{row.text || " "}</code>
