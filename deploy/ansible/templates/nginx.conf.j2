@@ -79,6 +79,37 @@ server {
         include /etc/nginx/snippets/gitlapse-proxy.conf;
     }
 
+    location = /developer {
+        return 301 /developer/;
+    }
+
+    location ^~ /developer/ {
+{% if developer_auth.stat.exists %}
+        # Applies only to the operator dashboard; no loopback/auth bypass.
+        satisfy all;
+        allow all;
+        auth_basic "GitLapse developer dashboard";
+        auth_basic_user_file /etc/nginx/gitlapse-developer.htpasswd;
+        include /etc/nginx/snippets/gitlapse-security-headers.conf;
+        add_header Cache-Control "private, no-store" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        limit_req zone=gitlapse_api burst=10 nodelay;
+        limit_conn gitlapse_ip 5;
+        proxy_pass http://127.0.0.1:9091/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # The dashboard does not need the developer's Authorization header.
+        proxy_set_header Authorization "";
+        proxy_hide_header Content-Security-Policy;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Cache-Control;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 10s;
+{% else %}
+        return 404;
+{% endif %}
+    }
+
     location = /ops-health.json {
         auth_basic off;
         allow all;

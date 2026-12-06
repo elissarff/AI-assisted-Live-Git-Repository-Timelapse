@@ -42,7 +42,6 @@
   loop:
     - {source: backup.sh, name: gitlapse-backup}
     - {source: monitor.py, name: gitlapse-monitor}
-    - {source: dashboard.py, name: gitlapse-dashboard}
     - {source: backup-transfer.py, name: gitlapse-backup-transfer}
 
 - name: Allow CI only fixed release and encrypted-backup commands
@@ -161,6 +160,15 @@
     mode: '0644'
   loop: [gitlapse-backup.service, gitlapse-backup.timer, gitlapse-monitor.service, gitlapse-monitor.timer, gitlapse-dashboard.service]
   notify: Reload systemd
+
+- name: Install developer dashboard independently of the backend release
+  ansible.builtin.copy:
+    src: ../security/dashboard.py
+    dest: /usr/local/sbin/gitlapse-dashboard
+    owner: root
+    group: root
+    mode: '0700'
+  notify: Restart developer dashboard
 
 - name: Activate operations services
   ansible.builtin.systemd_service:
