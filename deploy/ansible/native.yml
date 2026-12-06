@@ -216,6 +216,17 @@
         mode: '0644'
       notify: Reload Nginx
 
+    - name: Check for separate developer dashboard credentials
+      ansible.builtin.stat:
+        path: /etc/nginx/gitlapse-developer.htpasswd
+      register: developer_auth
+
+    - name: Require HTTPS before exposing developer dashboard
+      ansible.builtin.assert:
+        that: domain_certificate.stat.exists
+        fail_msg: Developer dashboard requires HTTPS.
+      when: developer_auth.stat.exists
+
     - name: Configure Nginx
       ansible.builtin.template:
         src: templates/nginx.conf.j2
@@ -291,6 +302,10 @@
           /usr/bin/systemctl reload nginx
 
   handlers:
+    - name: Restart developer dashboard
+      ansible.builtin.systemd_service:
+        name: gitlapse-dashboard
+        state: restarted
     - name: Validate and reload SSH
       ansible.builtin.command: /usr/sbin/sshd -t
       changed_when: true

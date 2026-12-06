@@ -269,14 +269,23 @@ and bursts of SSH failures. Detailed status and events are root-only under
 /var/lib/gitlapse-ops. The public /ops-health.json exposes only a health boolean,
 check timestamp and alert count, never credentials, paths, logs or repository data.
 
-A local developer dashboard runs on 127.0.0.1:9091. From the Mac:
+The dashboard runs continuously on 127.0.0.1:9091 with systemd automatic restart.
+Its permanent URL is https://gitlapse.dev/developer/, protected by a separate Nginx
+Basic Auth credential file, /etc/nginx/gitlapse-developer.htpasswd (root:www-data 0640).
+The developer credentials are saved on the owner's Mac outside the repository in
+`~/.codex/visualizations/2026/11/23/01a20a7a-1dc7-7ab2-aba7-baf766b26521/gitlapse-developer-access.txt`.
+The HTML, JavaScript and status routes all require developer authentication. App
+routes remain public. Missing credentials disable the public developer route (404).
+Only HTTPS exposes this route; the underlying port 9091 remains loopback-only.
+
+Optional SSH-only access also remains available. From the Mac:
 
 ```sh
 ssh -N -L 9091:127.0.0.1:9091 ubuntu@168.138.91.25
 ```
 
-Then open http://localhost:9091. This uses existing administrator SSH access and
-adds no public app login. The dashboard is static and can still show monitor status
+Then open http://localhost:9091. The localhost URL works only while that tunnel is
+connected; the permanent HTTPS developer URL works independently of the Mac. The dashboard is static and can still show monitor status
 when Spring is down. It cannot work if the entire VM is unreachable.
 
 The default branch is `main`. Only the availability and backup workflow definitions
