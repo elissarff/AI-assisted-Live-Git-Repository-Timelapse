@@ -1,0 +1,154 @@
+---
+- name: Install security maintenance tools
+  ansible.builtin.apt:
+    name: [age, fail2ban]
+    state: present
+
+- name: Create unprivileged CI build and restricted SSH accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    home: "{{ item.home }}"
+    shell: "{{ item.shell }}"
+    create_home: true
+    password: '!'
+  loop:
+    - {name: gitlapse-build, home: /var/lib/gitlapse-build, shell: /usr/sbin/nologin}
+    - {name: gitlapse-deploy, home: /var/lib/gitlapse-deploy, shell: /bin/sh}
+
+- name: Create protected operations directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: [/var/lib/gitlapse-ci, /var/lib/gitlapse-ops]
+
+- name: Install fixed CI release entry point
+  ansible.builtin.copy:
+    src: ../security/release.py
+    dest: /usr/local/sbin/gitlapse-release
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install backup and monitoring programs
+  ansible.builtin.copy:
+    src: "../security/{{ item.source }}"
+    dest: "/usr/local/sbin/{{ item.name }}"
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - {source: backup.sh, name: gitlapse-backup}
+    - {source: monitor.py, name: gitlapse-monitor}
+    - {source: dashboard.py, name: gitlapse-dashboard}
+    - {source: backup-transfer.py, name: gitlapse-backup-transfer}
+
+- name: Allow CI only fixed release and encrypted-backup commands
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/gitlapse-deploy
+    owner: root
+    group: root
+    mode: '0440'
+    validate: '/usr/sbin/visudo -cf %s'
+    content: |
+      gitlapse-deploy ALL=(root) NOPASSWD: /usr/local/sbin/gitlapse-release "", /usr/local/sbin/gitlapse-backup-transfer export, /usr/local/sbin/gitlapse-backup-transfer confirm
+
+- name: Install CI SSH forced command dispatcher
+  ansible.builtin.copy:
+    src: ../security/ci-command.sh
+    dest: /usr/local/bin/gitlapse-ci-command
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create CI SSH directory controlled by administrator
+  ansible.builtin.file:
+    path: /var/lib/gitlapse-deploy/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Find existing CI public key without exposing private credentials
+  ansible.builtin.shell: "awk '$1 == \"restrict\" && $NF == \"gitlapse-github-actions-deploy\" {print $2, $3, $4}' /home/ubuntu/.ssh/authorized_keys"
+  register: ci_public_key
+  changed_when: false
+
+- name: Configure restricted deployment key once
+  ansible.builtin.copy:
+    dest: /var/lib/gitlapse-deploy/.ssh/authorized_keys
+    owner: root
+    group: root
+    mode: '0644'
+    force: false
+    content: 'restrict,command="/usr/local/bin/gitlapse-ci-command" {{ ci_public_key.stdout | trim }}'
+  when: ci_public_key.stdout | trim | length > 0
+
+- name: Install encryption recipient only
+  ansible.builtin.copy:
+    src: ../security/backup-recipients.txt
+    dest: /etc/gitlapse/backup-recipients.txt
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Harden SSH without changing the owner's key access
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-gitlapse-security.conf
+    mode: '0644'
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      MaxAuthTries 3
+      LoginGraceTime 30
+      LogLevel VERBOSE
+      Match User gitlapse-deploy
+          AuthenticationMethods publickey
+          AllowTcpForwarding no
+          AllowAgentForwarding no
+          PermitTTY no
+          X11Forwarding no
+          PermitTunnel no
+      Match all
+  notify: Validate and reload SSH
+
+- name: Limit repeated SSH authentication failures
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/gitlapse.conf
+    mode: '0644'
+    content: |
+      [sshd]
+      enabled = true
+      backend = systemd
+      maxretry = 6
+      findtime = 10m
+      bantime = 1h
+  notify: Restart fail2ban
+
+- name: Enable SSH abuse protection
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
+
+- name: Install operations services and timers
+  ansible.builtin.copy:
+    src: "../security/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [gitlapse-backup.service, gitlapse-backup.timer, gitlapse-monitor.service, gitlapse-monitor.timer, gitlapse-dashboard.service]
+  notify: Reload systemd
+
+- name: Activate operations services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [gitlapse-backup.timer, gitlapse-monitor.timer, gitlapse-dashboard.service]

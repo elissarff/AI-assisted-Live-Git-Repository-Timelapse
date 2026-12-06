@@ -1,18 +1,14 @@
 name: Deploy GitLapse to Oracle
 run-name: Deploy ${{ github.sha }} to gitlapse.dev
-
 on:
   push:
     branches: [deploy]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: gitlapse-production
   cancel-in-progress: false
-
 jobs:
   deploy:
     if: github.ref == 'refs/heads/deploy'
@@ -29,64 +25,78 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Install Ansible
-        run: python -m pip install --disable-pip-version-check ansible-core==2.21.6
-      - name: Configure deployment SSH key and pinned VM identity
+      - name: Configure restricted SSH key and pinned host identity
         env:
           SSH_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          test -n "$SSH_KEY" || { echo 'Missing production secret ORACLE_SSH_PRIVATE_KEY'; exit 1; }
+          test -n "$SSH_KEY"
           umask 077
           mkdir -p "$HOME/.ssh"
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/gitlapse_actions"
           cp deploy/ansible/known_hosts "$HOME/.ssh/known_hosts"
           ssh-keygen -y -P '' -f "$HOME/.ssh/gitlapse_actions" > /dev/null
-          cat > "$RUNNER_TEMP/inventory.ini" <<EOF
-          [oracle]
-          node-01 ansible_host=168.138.91.25 ansible_user=ubuntu ansible_python_interpreter=/usr/bin/python3 ansible_ssh_private_key_file=$HOME/.ssh/gitlapse_actions ansible_ssh_common_args='-o StrictHostKeyChecking=yes -o IdentitiesOnly=yes'
-          EOF
-      - name: Package source without development secrets or dependencies
+      - name: Package tracked source without credentials or dependencies
         run: |
-          set -euo pipefail
-          tar -czf "$RUNNER_TEMP/backend-source.tar.gz" -C backend pom.xml src
-          tar --exclude=node_modules --exclude=dist --exclude='*.tsbuildinfo' --exclude='.env*' \
-            -czf "$RUNNER_TEMP/frontend-source.tar.gz" -C frontend .
-          python - <<'PY'
-          import json, os
+          python3 - <<'PY'
+          import io, json, os, subprocess, tarfile
           from pathlib import Path
-          run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-          variables = {
-              "release_id": f"gha-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{os.environ['GITHUB_SHA'][:12]}",
-              "backend_source_archive": f"{os.environ['RUNNER_TEMP']}/backend-source.tar.gz",
-              "frontend_source_archive": f"{os.environ['RUNNER_TEMP']}/frontend-source.tar.gz",
-              "source_branch": "deploy",
-              "source_commit": os.environ['GITHUB_SHA'],
-              "workflow_run_url": run_url,
-              "health_base_url": "https://gitlapse.dev",
+          manifest = {
+              'release_id': f"gha-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{os.environ['GITHUB_SHA'][:12]}",
+              'source_branch': 'deploy',
+              'source_commit': os.environ['GITHUB_SHA'],
+              'workflow_run_url': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
           }
-          Path(os.environ['RUNNER_TEMP'], 'release-vars.json').write_text(json.dumps(variables))
+          paths = subprocess.check_output(['git','ls-files','-z','backend/pom.xml','backend/src','frontend']).decode().split('\0')
+          with tarfile.open(Path(os.environ['RUNNER_TEMP'],'source.tar'),'w') as archive:
+              for name in filter(None,paths):
+                  path = Path(name)
+                  if any(part in ('node_modules','dist','target','.git') or part.startswith('.env') for part in path.parts) or name.endswith('.tsbuildinfo'):
+                      continue
+                  if path.is_symlink() or not path.is_file(): raise ValueError('Unexpected source file')
+                  archive.add(path,arcname=name,recursive=False)
+              data = json.dumps(manifest).encode()
+              entry = tarfile.TarInfo('manifest.json'); entry.size = len(data)
+              archive.addfile(entry,io.BytesIO(data))
           PY
-      - name: Configure VM services with Ansible
-        run: ansible-playbook -i "$RUNNER_TEMP/inventory.ini" deploy/ansible/native.yml
-      - name: Build, test, and restart the app on the VM
-        run: ansible-playbook -i "$RUNNER_TEMP/inventory.ini" deploy/ansible/native-release.yml -e "@$RUNNER_TEMP/release-vars.json"
-      - name: Verify the public deployment matches this commit
+      - name: Build, test, back up, and activate release on the VM
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 https://gitlapse.dev/health
-          curl --fail --silent --show-error "https://gitlapse.dev/deployment.json?run=$GITHUB_RUN_ID" > "$RUNNER_TEMP/deployment.json"
-          python - <<'PY'
-          import json, os
+          ssh -T -i "$HOME/.ssh/gitlapse_actions" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 gitlapse-deploy@168.138.91.25 release < "$RUNNER_TEMP/source.tar"
+      - name: Verify public deployment matches this commit
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 20 --retry 5 --retry-all-errors --retry-delay 3 https://gitlapse.dev/health
+          curl --fail --silent --show-error --max-time 20 "https://gitlapse.dev/deployment.json?run=$GITHUB_RUN_ID" > "$RUNNER_TEMP/deployment.json"
+          python3 - <<'PY'
+          import json,os
           from pathlib import Path
-          deployment = json.loads(Path(os.environ['RUNNER_TEMP'], 'deployment.json').read_text())
-          assert deployment['source_commit'] == os.environ['GITHUB_SHA'], deployment
-          assert deployment['source_branch'] == 'deploy', deployment
+          deployment=json.loads(Path(os.environ['RUNNER_TEMP'],'deployment.json').read_text())
+          assert deployment['source_commit']==os.environ['GITHUB_SHA'],deployment
+          assert deployment['source_branch']=='deploy',deployment
           PY
-          printf '### GitLapse deployed\n\n- URL: https://gitlapse.dev\n- Branch: `deploy`\n- Commit: `%s`\n- Build and tests ran on the Oracle VM.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '### GitLapse deployed\n\n- URL: https://gitlapse.dev\n- Commit: `%s`\n- Build/tests ran as a sandboxed user; CI has no administrator shell.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary SSH credentials
         if: always()
-        run: rm -f "$HOME/.ssh/gitlapse_actions" "$RUNNER_TEMP/inventory.ini"
+        run: rm -f "$HOME/.ssh/gitlapse_actions"
+
+  backup:
+    name: Request an off-VM recovery copy
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch encrypted backup after successful deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          url=f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/backup.yml/dispatches"
+          request=urllib.request.Request(url,data=json.dumps({'ref':'deploy'}).encode(),method='POST',headers={
+              'Authorization':f"Bearer {os.environ['GH_TOKEN']}",'Accept':'application/vnd.github+json','Content-Type':'application/json'})
+          with urllib.request.urlopen(request) as response: assert response.status==204
+          PY

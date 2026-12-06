@@ -1,0 +1,6 @@
+[Unit]
+Description=GitLapse operations checks outside the backend
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gitlapse-monitor
+UMask=0077

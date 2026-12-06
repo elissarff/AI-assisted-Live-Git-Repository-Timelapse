@@ -28,6 +28,7 @@ public class RepositorySyncService {
     private final GitHubTokenService gitHubTokenService;
     private final com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis;
     private final com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis;
+    private final com.timelapse.backend.service.security.RepositoryLimits limits;
     private final ConcurrentHashMap<Long, ReentrantLock> repositoryLocks = new ConcurrentHashMap<>();
 
     public RepositorySyncService(
@@ -36,7 +37,8 @@ public class RepositorySyncService {
             GitMiningService gitMiningService,
             GitHubTokenService gitHubTokenService,
             com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis,
-            com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis
+            com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis,
+            com.timelapse.backend.service.security.RepositoryLimits limits
     ) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.gitRepositoryService = gitRepositoryService;
@@ -44,6 +46,7 @@ public class RepositorySyncService {
         this.gitHubTokenService = gitHubTokenService;
         this.refactoringAnalysis = refactoringAnalysis;
         this.aiCommitAnalysis = aiCommitAnalysis;
+        this.limits = limits;
     }
 
     public SyncResultDto sync(String repoKey) throws Exception {
@@ -60,14 +63,20 @@ public class RepositorySyncService {
 
     public SyncResultDto sync(Long repositoryId) throws Exception {
         ReentrantLock lock = repositoryLocks.computeIfAbsent(repositoryId, ignored -> new ReentrantLock());
-        lock.lock();
+        if (!lock.tryLock()) throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "This repository is already syncing");
+        boolean admitted = false;
         try {
+            limits.acquireSync();
+            admitted = true;
             RepositoryEntity repository = repositoryJpaRepository.findById(repositoryId)
                     .orElseThrow(() -> new IllegalArgumentException("Repository not found: " + repositoryId));
             return doSync(repository);
         } finally {
+            if (admitted) limits.releaseSync();
             lock.unlock();
-            if (!lock.hasQueuedThreads()) repositoryLocks.remove(repositoryId, lock);
+            // Keep the bounded set of registered repository locks; removing an unlocked
+            // entry can race another thread acquiring it and allow duplicate syncs.
         }
     }
 
@@ -78,6 +87,7 @@ public class RepositorySyncService {
         Files.createDirectories(gitDirectory.getParent());
 
         if (!gitRepositoryService.repositoryExists(gitDirectory)) {
+            limits.checkRemoteSize(repository.getRemoteUrl(), token);
             gitRepositoryService.cloneBare(repository.getRemoteUrl(), gitDirectory, "x-access-token", token);
         } else {
             gitRepositoryService.fetch(gitDirectory, "x-access-token", token);

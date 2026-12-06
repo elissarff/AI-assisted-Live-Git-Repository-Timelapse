@@ -1,0 +1,8 @@
+[Unit]
+Description=Encrypted GitLapse recovery backup
+After=postgresql.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gitlapse-backup
+UMask=0077
+Nice=10
