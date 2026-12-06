@@ -279,13 +279,17 @@ Then open http://localhost:9091. This uses existing administrator SSH access and
 adds no public app login. The dashboard is static and can still show monitor status
 when Spring is down. It cannot work if the entire VM is unreachable.
 
-The default-branch availability workflow checks the public site and monitor every
+The default branch is `main`. Only the availability and backup workflow definitions
+are mirrored there to register schedules/dispatches; app releases still come from
+`deploy`. The availability workflow checks the public site and monitor every
 15 minutes, with retries. A failure creates a failed Actions run, delivered using
 GitHub account Actions notification preferences (web/email; failed workflows only).
 These preferences were verified enabled. Scheduled workflow delivery can be delayed;
 GitHub may disable schedules after 60 days of inactivity in public repositories.
 This is a free best-effort monitor, not an instant or guaranteed paging service.
-MFA enrollment for GitHub, Cloudflare and Oracle must be completed by the account owner.
+MFA enrollment for GitHub, Cloudflare and Oracle was explicitly deferred by the owner.
+The deploy branch blocks force pushes and deletion, applies to administrators, and
+requires no reviewers or pull requests. Normal pushes/merges remain available.
 
 ## Recovery procedure
 

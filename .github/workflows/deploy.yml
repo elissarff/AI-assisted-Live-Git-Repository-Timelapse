@@ -36,6 +36,12 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/gitlapse_actions"
           cp deploy/ansible/known_hosts "$HOME/.ssh/known_hosts"
           ssh-keygen -y -P '' -f "$HOME/.ssh/gitlapse_actions" > /dev/null
+      - name: Verify Actions key cannot open an administrator session
+        run: |
+          if ssh -T -i "$HOME/.ssh/gitlapse_actions" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 ubuntu@168.138.91.25 true 2>/dev/null; then
+            echo 'Actions key still has administrator SSH access'; exit 1
+          fi
       - name: Package tracked source without credentials or dependencies
         run: |
           python3 - <<'PY'
