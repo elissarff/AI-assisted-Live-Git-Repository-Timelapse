@@ -2,8 +2,9 @@
 
 GitLapse runs continuously on the Oracle Ubuntu ARM64 VM with Nginx, OpenJDK 25,
 PostgreSQL, and a systemd backend service. GitHub Actions deploys only pushes to
-the `deploy` branch. Ansible uploads that exact commit, builds both applications
-on the VM, runs backend tests, and restarts the backend after a successful build.
+the `deploy` branch. A restricted SSH installer receives that exact commit, builds
+both applications as a sandboxed user on the VM, runs tests, and restarts the backend
+after a successful build. Ansible provisions infrastructure separately with the owner key.
 The older Docker Compose and Caddy files are not used by this workflow.
 
 ## Production branch and automatic deployment
@@ -17,7 +18,7 @@ git push origin deploy
 ```
 
 The workflow `.github/workflows/deploy.yml` checks out the pushed commit, uploads
-only application source, provisions server settings, runs `npm ci` and the
+only application source to the fixed VM installer, runs `npm ci` and the
 production frontend build on the VM, then runs Maven `clean verify` on the VM.
 It saves the artifacts in a new release directory, backs up PostgreSQL, switches
 the active release, restarts the backend, and verifies the public website/API.
@@ -32,9 +33,12 @@ serializes production runs without cancelling an active deployment.
 GitHub Actions needs one secret, `ORACLE_SSH_PRIVATE_KEY`, in the repository's
 `production` environment (or as a repository Actions secret). Use the dedicated
 GitLapse deployment key; the personal passphrase-protected Oracle key stays local.
-The dedicated public key has SSH forwarding and PTY disabled on the VM. This key
-can run Ansible as `ubuntu` with sudo, so repository administrators and authors
-allowed to push `deploy` must be trusted with deployment access.
+The dedicated public key connects only as `gitlapse-deploy`, with a forced command
+and forwarding/PTY disabled. It can invoke only the root-owned release installer
+and encrypted-backup export/confirmation helpers. It has no administrator shell,
+no arbitrary sudo, and no access to production environment files. Builds execute
+as the separate `gitlapse-build` user in systemd sandboxes; production runs as
+`gitlapse`. The personal `ubuntu` administrator key stays available for maintenance.
 
 The verified VM SSH host key is pinned in `deploy/ansible/known_hosts`. If the VM
 is replaced, verify its new host key independently before changing that file.
@@ -56,8 +60,10 @@ systemd keeps it running even when no workflow is active or the Mac is off.
 - Persistent clones: `/var/lib/gitlapse/repositories`.
 - Secrets: `/etc/gitlapse/backend.env`, readable by root, loaded by systemd.
 - Database password: generated once on the server in `/etc/gitlapse/db-password`.
-- Backups: daily PostgreSQL custom-format dumps in `/var/backups/gitlapse`, with
-  seven days of local retention. A separate off-VM backup is still needed.
+- Backups: age-encrypted database/configuration archives in `/var/backups/gitlapse`.
+  Daily timer at 04:10 UTC, seven days local retention. The daily GitHub workflow
+  exports ciphertext at 04:40 UTC, with seven artifacts retained for seven days
+  and a hard 10 MiB upload limit. No decryption key is stored on the VM or GitHub.
 - Host firewall allows 22, 80, and 443, preserving Oracle image rules.
 - Automatic security updates are enabled. Reboots are handled explicitly.
 - Frontend builds use the checksum-verified official Node.js 24.18.1 ARM64 runtime.
@@ -215,7 +221,7 @@ sudo journalctl -u gitlapse -n 100 --no-pager
 curl -fsS http://127.0.0.1:8080/health
 sudo nginx -t
 sudo systemctl restart gitlapse
-sudo /etc/cron.daily/gitlapse-backup
+sudo /usr/local/sbin/gitlapse-backup
 ```
 
 Run `native-maintenance.yml` during a maintenance window to apply package upgrades,
@@ -228,3 +234,87 @@ application rollback does not undo database migrations.
 Restore backups into a separate test database first. Never overwrite a production
 database as a routine check. The initial deployment verified a full dump/restore
 in a temporary database and confirmed all ten migration records were restored.
+
+
+## Security limits and browser policy
+
+Nginx applies 20 API requests/second/IP (burst 80), 30 writes/minute/IP (burst 10),
+and six import writes/minute/IP (burst two). Limits return JSON 429 and Retry-After.
+There are 20 simultaneous API connections/IP and 60 across the site. Cloudflare's
+published networks alone are trusted to provide CF-Connecting-IP. Other connections
+use their actual source IP. Nginx overwrites forwarding headers; Tomcat trusts only
+loopback. These anonymous IP budgets are shared by people behind the same NAT.
+
+The app allows 100 registered repositories, two active Git syncs, 256 MiB per local
+bare repository, 120 seconds per transfer, and a 2 GiB free disk reserve. GitHub's
+reported repository size is checked before new imports. JGit progress cancellation
+checks actual disk usage during transfers; it is a safety check rather than a strict
+filesystem quota. Existing oversized clones remain on disk but cannot continue fetching.
+Environment overrides are documented in application.properties. The database trigger
+in migration V15 caps active refactoring jobs at 10,000 globally / 2,000 per repository.
+Completed results do not consume queue slots. Quota rows live in resource_limits.
+Large backfills can partially fill the queue, then return 429; repeat after work finishes.
+
+All Nginx locations retain CSP, HSTS, nosniff, anti-framing, referrer and permissions
+policies, including errors/assets/API responses. CSP permits inline styles required
+by React/charts, but scripts must come from the same origin. It disallows objects,
+framing, inline scripts and eval. The production frontend must be browser-tested
+when adding new resource origins.
+
+## Developer health and notifications
+
+The monitor runs outside Spring every two minutes. It checks backend/NGINX/PostgreSQL,
+HTTP health, disk space, backup age and off-VM confirmation, TLS expiry within 14 days,
+and bursts of SSH failures. Detailed status and events are root-only under
+/var/lib/gitlapse-ops. The public /ops-health.json exposes only a health boolean,
+check timestamp and alert count, never credentials, paths, logs or repository data.
+
+A local developer dashboard runs on 127.0.0.1:9091. From the Mac:
+
+```sh
+ssh -N -L 9091:127.0.0.1:9091 ubuntu@168.138.91.25
+```
+
+Then open http://localhost:9091. This uses existing administrator SSH access and
+adds no public app login. The dashboard is static and can still show monitor status
+when Spring is down. It cannot work if the entire VM is unreachable.
+
+The default-branch availability workflow checks the public site and monitor every
+15 minutes, with retries. A failure creates a failed Actions run, delivered using
+GitHub account Actions notification preferences (web/email; failed workflows only).
+These preferences were verified enabled. Scheduled workflow delivery can be delayed;
+GitHub may disable schedules after 60 days of inactivity in public repositories.
+This is a free best-effort monitor, not an instant or guaranteed paging service.
+MFA enrollment for GitHub, Cloudflare and Oracle must be completed by the account owner.
+
+## Recovery procedure
+
+The recovery key is on the owner's Mac, outside the repository:
+`~/.codex/visualizations/2026/11/23/01a20a7a-1dc7-7ab2-aba7-baf766b26521/gitlapse-recovery/recovery-key.txt`.
+Keep an additional secure offline/password-manager copy. Without this key, the
+ciphertext cannot be restored. Never add the private key to GitHub or the VM.
+
+Download a gitlapse-encrypted-recovery artifact from Actions, unzip it locally, and:
+
+```sh
+umask 077
+age --decrypt -i /path/to/recovery-key.txt -o recovery.tar gitlapse-recovery.tar.age
+mkdir recovery
+# Extract only on a private local disk; the archive contains live credentials.
+tar -xf recovery.tar -C recovery
+pg_restore --list recovery/database.dump
+```
+
+The archive contains a PostgreSQL custom dump, backend.env, db-password, release.json,
+and the Nginx site configuration. Restore the dump into a separate scratch database
+first, validate schema/repository records, then plan production restoration. Never
+automatically overwrite the live DB. Infrastructure is recreated from this repository;
+the app release is identified by release.json. Git clones are regenerated from GitHub
+on the next sync; original remote repositories must still be accessible. Daily backup
+recovery can lose changes since the last successful copy. An app/VM restart alone
+does not erase PostgreSQL data. Local older unencrypted dumps are retained only for
+their existing seven-day window; new backups are encrypted.
+
+Infrastructure changes (SSH/Nginx/installers/timers) require the personal admin key:
+`ansible-playbook -i /path/to/inventory.ini deploy/ansible/native.yml`.
+The Actions key deliberately cannot change its own privileged installer or sudo rules.

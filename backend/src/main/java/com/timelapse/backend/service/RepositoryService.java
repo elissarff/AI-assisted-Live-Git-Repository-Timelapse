@@ -34,20 +34,23 @@ public class RepositoryService {
     private final GitProperties properties;
     private final RepositorySyncService repositorySyncService;
     private final GitHubInstallationService gitHubInstallationService;
+    private final com.timelapse.backend.service.security.RepositoryLimits limits;
 
     public RepositoryService(GitMiningService gitMiningService,
                              GitProperties properties,
                              RepositoryJpaRepository repositoryJpaRepository,
                              RepositorySyncService repositorySyncService,
-                             GitHubInstallationService gitHubInstallationService) {
+                             GitHubInstallationService gitHubInstallationService,
+                             com.timelapse.backend.service.security.RepositoryLimits limits) {
         this.gitMiningService = gitMiningService;
         this.properties = properties;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.repositorySyncService = repositorySyncService;
         this.gitHubInstallationService = gitHubInstallationService;
+        this.limits = limits;
     }
 
-    public RegisteredRepositoryDto register(CloneRepositoryRequest request) throws Exception {
+    public synchronized RegisteredRepositoryDto register(CloneRepositoryRequest request) throws Exception {
         String remoteUrl = normalizeAndValidateRemoteUrl(request.remoteUrl());
         Optional<RepositoryEntity> existing =
         repositoryJpaRepository.findByRemoteUrl(remoteUrl);
@@ -56,6 +59,8 @@ public class RepositoryService {
         if (existing.isPresent()) {
             return toRegisteredDto(existing.get(), existing.get().getLastProcessedSha());
         }
+
+        limits.checkRegistration(repositoryJpaRepository.count());
 
         MonitoringType monitoringType = request.monitoringType() == null ? MonitoringType.POLLING : request.monitoringType();
         RepositoryVisibility visibility = request.visibility() == null

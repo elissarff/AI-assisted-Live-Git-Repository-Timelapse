@@ -1,0 +1,72 @@
+name: Encrypted GitLapse recovery backup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: gitlapse-encrypted-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch ciphertext through restricted backup command
+        env:
+          SSH_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/gitlapse_actions"
+          cp deploy/ansible/known_hosts "$HOME/.ssh/known_hosts"
+          ssh -T -i "$HOME/.ssh/gitlapse_actions" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 gitlapse-deploy@168.138.91.25 backup > "$RUNNER_TEMP/gitlapse-recovery.tar.age"
+          test -s "$RUNNER_TEMP/gitlapse-recovery.tar.age"
+          test "$(wc -c < "$RUNNER_TEMP/gitlapse-recovery.tar.age")" -le 10485760
+      - name: Keep at most seven encrypted recovery artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          base=f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts"
+          headers={'Authorization':f"Bearer {os.environ['GH_TOKEN']}",'Accept':'application/vnd.github+json'}
+          artifacts=[]
+          for page in range(1,11):
+              with urllib.request.urlopen(urllib.request.Request(f'{base}?per_page=100&page={page}',headers=headers)) as response:
+                  rows=json.load(response)['artifacts']
+              artifacts += [a for a in rows if a['name'].startswith('gitlapse-encrypted-recovery-')]
+              if len(rows)<100: break
+          # Reserve room for the new copy. Never delete artifacts belonging to other workflows.
+          for artifact in sorted(artifacts,key=lambda a:a['created_at'],reverse=True)[6:]:
+              request=urllib.request.Request(f"{base}/{artifact['id']}",headers=headers,method='DELETE')
+              with urllib.request.urlopen(request): pass
+          PY
+      - name: Store encrypted off-VM recovery copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitlapse-encrypted-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/gitlapse-recovery.tar.age
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - name: Confirm successful off-VM storage to the monitor
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/backup-confirm.json"
+          import hashlib,json,os
+          from pathlib import Path
+          path=Path(os.environ['RUNNER_TEMP'],'gitlapse-recovery.tar.age')
+          print(json.dumps({'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}))
+          PY
+          ssh -T -i "$HOME/.ssh/gitlapse_actions" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            gitlapse-deploy@168.138.91.25 backup-confirm < "$RUNNER_TEMP/backup-confirm.json"
+      - name: Remove temporary credentials and ciphertext
+        if: always()
+        run: rm -f "$HOME/.ssh/gitlapse_actions" "$RUNNER_TEMP/gitlapse-recovery.tar.age"

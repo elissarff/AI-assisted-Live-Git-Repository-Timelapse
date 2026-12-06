@@ -110,7 +110,7 @@ class RepositorySyncServiceTest {
         entity.setLastProcessedSha(sha);
         when(repository.findById(1L)).thenReturn(Optional.of(entity));
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        return new Fixture(new RepositorySyncService(repository, git, gitMining, token, refactoring, aiCommitAnalysis), repository, git, gitMining, token, entity, refactoring);
+        return new Fixture(new RepositorySyncService(repository, git, gitMining, token, refactoring, aiCommitAnalysis, mock(com.timelapse.backend.service.security.RepositoryLimits.class)), repository, git, gitMining, token, entity, refactoring);
     }
 
     private record Fixture(RepositorySyncService service, RepositoryJpaRepository repository,

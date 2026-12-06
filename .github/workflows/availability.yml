@@ -1,0 +1,53 @@
+name: GitLapse availability and backup schedule
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+    - cron: '40 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  availability:
+    name: Public site and operations health
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check HTTPS, frontend, backend, and sanitized operational status
+        run: |
+          python3 - <<'PY'
+          import json,time,urllib.request
+          def fetch(path):
+              for attempt in range(3):
+                  try:
+                      request=urllib.request.Request('https://gitlapse.dev'+path,headers={'Cache-Control':'no-cache','User-Agent':'GitLapse-availability'})
+                      with urllib.request.urlopen(request,timeout=15) as response:
+                          assert response.status==200
+                          return response.read()
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(5)
+          assert b'<html' in fetch('/').lower(), 'Frontend did not return HTML'
+          assert b'running' in fetch('/health').lower(), 'Backend health response is unexpected'
+          status=json.loads(fetch('/ops-health.json?check='+str(int(time.time()))))
+          assert time.time()-status['checked_at']<600, 'VM monitor has stopped updating'
+          assert status['healthy'], 'VM monitor reports an operational alert; use the developer dashboard'
+          print('Public HTTPS, frontend, backend, and VM operations checks passed')
+          PY
+  daily-backup:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '40 4 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch encrypted backup on protected production branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          url=f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/backup.yml/dispatches"
+          request=urllib.request.Request(url,data=json.dumps({'ref':'deploy'}).encode(),method='POST',headers={
+              'Authorization':f"Bearer {os.environ['GH_TOKEN']}",'Accept':'application/vnd.github+json','Content-Type':'application/json'})
+          with urllib.request.urlopen(request) as response: assert response.status==204
+          PY

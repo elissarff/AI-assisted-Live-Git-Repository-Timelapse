@@ -1,0 +1,14 @@
+[Unit]
+Description=Local GitLapse developer health dashboard
+After=network.target
+[Service]
+ExecStart=/usr/local/sbin/gitlapse-dashboard
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target

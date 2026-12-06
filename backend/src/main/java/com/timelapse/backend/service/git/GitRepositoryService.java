@@ -14,6 +14,18 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class GitRepositoryService {
+    @org.springframework.beans.factory.annotation.Value("${app.limits.repository-bytes:268435456}")
+    private long maxRepositoryBytes = 268435456L;
+    @org.springframework.beans.factory.annotation.Value("${app.limits.min-free-bytes:2147483648}")
+    private long minFreeBytes = 2147483648L;
+    @org.springframework.beans.factory.annotation.Value("${app.limits.transfer-seconds:120}")
+    private int transferSeconds = 120;
+
+    private com.timelapse.backend.service.security.GitTransferBudget budget(Path directory) {
+        return new com.timelapse.backend.service.security.GitTransferBudget(
+                directory, maxRepositoryBytes, minFreeBytes, transferSeconds);
+    }
+
 
     public boolean repositoryExists(Path gitDirectory) {
         return Files.isDirectory(gitDirectory) && Files.exists(gitDirectory.resolve("HEAD"));
@@ -28,15 +40,17 @@ public class GitRepositoryService {
     }
 
     public void cloneBare(String remoteUrl, Path destination, CredentialsProvider credentials) throws Exception {
+        var budget = budget(destination);
+        budget.checkAfterTransfer();
         var command = Git.cloneRepository()
                 .setURI(remoteUrl)
                 .setDirectory(destination.toFile())
-                .setBare(true);
+                .setBare(true).setTimeout(transferSeconds).setProgressMonitor(budget);
         if (credentials != null) {
             command.setCredentialsProvider(credentials);
         }
         try (Git ignored = command.call()) {
-            // Repository is fully cloned before the Git handle is closed.
+            budget.checkAfterTransfer();
         }
     }
 
@@ -53,6 +67,8 @@ public class GitRepositoryService {
     }
 
     public void fetch(Path gitDirectory, CredentialsProvider credentials) throws Exception {
+        var budget = budget(gitDirectory);
+        budget.checkAfterTransfer();
         try (Repository repository = openRepository(gitDirectory); Git git = new Git(repository)) {
             // Bare clones can have a fetch configuration that only updates their original
             // refs. Explicitly track every remote branch so newly created branches
@@ -60,11 +76,12 @@ public class GitRepositoryService {
             var command = git.fetch()
                     .setRemote("origin")
                     .setRefSpecs(new RefSpec("+refs/heads/*:refs/remotes/origin/*"))
-                    .setRemoveDeletedRefs(true);
+                    .setRemoveDeletedRefs(true).setTimeout(transferSeconds).setProgressMonitor(budget);
             if (credentials != null) {
                 command.setCredentialsProvider(credentials);
             }
             command.call();
+            budget.checkAfterTransfer();
         }
     }
 

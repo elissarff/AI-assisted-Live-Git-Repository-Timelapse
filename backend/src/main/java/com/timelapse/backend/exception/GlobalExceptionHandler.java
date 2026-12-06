@@ -42,6 +42,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(ex.getStatusCode()).body(body);
     }
 
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleDatabaseLimit(org.springframework.dao.DataIntegrityViolationException ex) {
+        if (ex.getMostSpecificCause().getMessage() != null
+                && ex.getMostSpecificCause().getMessage().contains("GitLapse analysis queue capacity")) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "60")
+                    .body(Map.of("status", 429, "message", "Analysis queue is full. Try again after existing jobs finish."));
+        }
+        log.error("Database constraint failure", ex);
+        return response(HttpStatus.CONFLICT, "Operation conflicts with existing data");
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
         log.error("Unhandled backend error: {}", ex.getMessage(), ex);

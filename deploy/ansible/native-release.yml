@@ -109,7 +109,7 @@
         content: "{{ {'release_id': release_id, 'source_branch': source_branch | default('manual'), 'source_commit': source_commit | default(none), 'workflow_run_url': workflow_run_url | default(none), 'deployed_at': ansible_facts.date_time.iso8601} | to_nice_json }}\n"
 
     - name: Back up PostgreSQL before activating migrations
-      ansible.builtin.command: /etc/cron.daily/gitlapse-backup
+      ansible.builtin.command: /usr/local/sbin/gitlapse-backup
       changed_when: true
 
     - name: Record previous release for rollback
