@@ -172,9 +172,6 @@
 .refactoring-compact input { accent-color:#b77900; margin:0; }
 .refactoring-compact.refactoring-mode-active label { color:#946000; }
 .refactoring-retry { background:transparent; border:0; padding:2px 4px; font-size:11px; color:#a16207; text-decoration:underline; cursor:pointer; }
-.refactoring-timeline-markers { height:12px; position:relative; margin:3px 8px 0; }
-.refactoring-timeline-markers button { position:absolute; top:1px; width:8px; height:8px; padding:0; border-radius:50%; border:1px solid #c68e0e; background:#ffcc42; transform:translateX(-50%); cursor:pointer; }
-.refactoring-timeline-markers button:hover,.refactoring-timeline-markers button:focus-visible { background:#d99a25; outline:2px solid #f5d78e; }
 
 /* Filters overlay the right edge, aligned with the timeline; content keeps its width. */
 .repository-analysis-layout { position:relative; min-width:0; }

@@ -1,4 +1,5 @@
 .timelapse-player {
+  --timeline-thumb-size: 16px;
   padding: 20px 22px 16px;
   background: #fff;
 
@@ -46,8 +47,9 @@
 
   .timeline-range::-webkit-slider-thumb {
     appearance: none;
-    width: 16px;
-    height: 16px;
+    box-sizing: border-box;
+    width: var(--timeline-thumb-size);
+    height: var(--timeline-thumb-size);
     background: #fff;
     border: 4px solid #2563eb;
     border-radius: 50%;
@@ -55,8 +57,9 @@
   }
 
   .timeline-range::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
+    box-sizing: border-box;
+    width: var(--timeline-thumb-size);
+    height: var(--timeline-thumb-size);
     background: #fff;
     border: 4px solid #2563eb;
     border-radius: 50%;
@@ -453,7 +456,7 @@
   cursor: pointer;
 }
 .timeline-track { position:relative; height:10px; margin:24px 0 8px; }
-.timelapse-player .timeline-track .timeline-range { display:block; box-sizing:border-box; margin:0; height:7px; position:relative; z-index:1; }
+.timelapse-player .timeline-track .timeline-range { display:block; box-sizing:border-box; margin:0; padding:0; border:0; min-width:0; height:7px; position:relative; z-index:1; }
 .refactoring-analysis-track { position:absolute; left:0; right:0; top:7px; height:3px; background:#fef3c7; border-radius:0 0 999px 999px; overflow:hidden; }
 .refactoring-analysis-fill { height:100%; background:linear-gradient(90deg,#fbbf24,#d99a25); border-radius:inherit; transition:width .25s ease; }
 
@@ -479,3 +482,12 @@
 .timeline-filter-row .ai-range-toolbar,.timeline-filter-row .ai-categories { display:flex; align-items:center; flex-wrap:nowrap; padding:0; gap:12px; }
 .timeline-filter-row .ai-range-hint { display:none; }
 .timeline-explanation-actions { flex-shrink:0; }
+
+.ai-timeline-markers{position:relative;height:22px;margin:2px calc(var(--timeline-thumb-size) / 2) 0}.ai-timeline-markers button{position:absolute;top:0;width:22px;height:22px;padding:0;border:0;background:transparent;transform:translateX(-50%);cursor:pointer;display:grid;place-items:center}.ai-timeline-markers button>span{width:10px;height:10px;border-radius:50%;border:1px solid #7c3aed;background:var(--ai-highlight);box-shadow:0 0 0 2px #fff}.ai-timeline-markers button[aria-pressed="true"]>span{box-shadow:0 0 0 2px #fff,0 0 0 4px #7c3aed}.ai-timeline-markers button:focus-visible{outline:2px solid #2563eb;border-radius:50%;outline-offset:1px}.ai-timeline-legend{font-size:11px;color:#6d28d9;margin:0 0 9px;display:flex;gap:6px;align-items:center}
+
+/* Dot centers and the slider thumb use the same usable track endpoints. */
+.timelapse-player .refactoring-timeline-markers {
+  height:12px; position:relative; margin:3px calc(var(--timeline-thumb-size) / 2) 0;
+}
+.refactoring-timeline-markers button { position:absolute; top:1px; width:8px; height:8px; padding:0; border-radius:50%; border:1px solid #c68e0e; background:#ffcc42; transform:translateX(-50%); cursor:pointer; }
+.refactoring-timeline-markers button:hover,.refactoring-timeline-markers button:focus-visible { background:#d99a25; outline:2px solid #f5d78e; }
