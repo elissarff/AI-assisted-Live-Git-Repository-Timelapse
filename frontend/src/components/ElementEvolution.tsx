@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../api/api";
 import { getElementEvolution, loadElementEvolution } from "../api/evolution";
 import type { EvolutionGraph, EvolutionNode } from "../types/evolution";
+import EvolutionComparison from "./EvolutionComparison";
 import ErrorMessage from "./ErrorMessage";
 import "./ElementEvolution.scss";
 
 type Props = { repoKey:string; head:string; path:string; onNavigate:(node:EvolutionNode)=>void };
 const labels:Record<string,string> = { CHANGE:"Declaration changed", RENAME:"Renamed", MOVE:"Moved", MOVE_RENAME:"Moved and renamed", EXTRACT:"Extraction branch", CONTINUE:"Source continued after extraction", CONTINUITY:"Inferred continuity", CANDIDATE:"Possible relationship" };
 export default function ElementEvolution({repoKey,head,path,onNavigate}:Props) {
+  const [step,setStep] = useState(0);
   const [open,setOpen] = useState(false);
   const [selectedId,setSelectedId] = useState("");
   const [graph,setGraph] = useState<EvolutionGraph>();
@@ -28,7 +30,7 @@ export default function ElementEvolution({repoKey,head,path,onNavigate}:Props) {
           value=await getElementEvolution(repoKey,head,path,selectedId || undefined);
           if(progress.indexedThisRequest===0)break;
         }
-        if(active)setGraph(value);
+        if(active) { setGraph(value); setStep(0); }
       } catch(err) {
         if(!active)return;
         // A detector retry may replace the saved identities while this panel is open.
@@ -57,6 +59,19 @@ export default function ElementEvolution({repoKey,head,path,onNavigate}:Props) {
         <p className="element-evolution-coverage">{graph.coverage.completed}/{graph.coverage.commits} commits analyzed{graph.coverage.pending+graph.coverage.notAnalyzed>0?` · ${graph.coverage.pending+graph.coverage.notAnalyzed} awaiting analysis`:""}{graph.coverage.failed>0?` · ${graph.coverage.failed} failed analyses`:""}{graph.coverage.unindexedRefactorings>0?" · more saved history available":""}</p>
         {graph.partial && <p className="element-evolution-note">This history is bounded and may be incomplete.</p>}
         {!options.length && <p>No method or class relationships have been observed for this file in the analyzed first-parent history. Pending or failed analyses can leave gaps.</p>}
+        {selectedId && graph.links.length>0 && (() => {
+          const link = graph.links[Math.min(step, graph.links.length - 1)];
+          const before = nodes.get(link.fromId), after = nodes.get(link.toId);
+          return <details className="evolution-comparison-addon"><summary>Compare source across evolution</summary><div className="evolution-player">
+            <div className="evolution-player-heading"><strong>Evolution playback</strong><span>{step + 1} / {graph.links.length} relationships</span></div>
+            <div className="evolution-slider"><button type="button" disabled={step === 0} onClick={() => setStep(v => v - 1)} aria-label="Previous evolution">←</button><input type="range" aria-label="Evolution history" min={0} max={graph.links.length - 1} value={step} onChange={event => setStep(Number(event.target.value))}/><button type="button" disabled={step === graph.links.length - 1} onClick={() => setStep(v => v + 1)} aria-label="Next evolution">→</button></div>
+            <div className="evolution-stops" aria-label="Evolution relationships">{graph.links.map((item, i) => <button type="button" key={item.id} aria-pressed={i === step} className={`${i === step ? "is-active" : ""} ${item.confidence === "INFERRED" ? "is-inferred" : ""}`} onClick={() => setStep(i)} title={item.description}>{i + 1} · {labels[item.relation] ?? item.relation}</button>)}</div>
+            <div className="element-evolution-event"><strong>{labels[link.relation] ?? link.relation}</strong><span className="element-confidence">{link.confidence === "INFERRED" ? "Inferred · inspect source" : "Detector-confirmed"}</span><code>{link.commitSha.slice(0,8)}</code></div>
+            {link.commitMessage && <p>{link.commitMessage}</p>}
+            <EvolutionComparison key={link.id} repoKey={repoKey} link={link} before={before} after={after} onNavigate={onNavigate}/>
+            <details><summary>Relationship evidence</summary><p>{link.description}</p><p>{link.reason}</p></details>
+          </div></details>;
+        })()}
         {selectedId && graph.links.length>0 && <ol className="element-evolution-timeline">{graph.links.map(link=>{
           const before=nodes.get(link.fromId),after=nodes.get(link.toId);
           return <li key={link.id} className={link.confidence==="INFERRED"?"is-inferred":"is-confirmed"}>

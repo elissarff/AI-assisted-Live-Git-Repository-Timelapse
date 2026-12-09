@@ -16,3 +16,5 @@ limit_req_zone $gitlapse_write_key zone=gitlapse_writes:10m rate=30r/m;
 limit_req_zone $gitlapse_write_key zone=gitlapse_import:10m rate=6r/m;
 limit_conn_zone $binary_remote_addr zone=gitlapse_ip:10m;
 limit_conn_zone $server_name zone=gitlapse_global:1m;
+limit_conn_zone $binary_remote_addr zone=gitlapse_ws_ip:1m;
+limit_conn_zone $server_name zone=gitlapse_ws_global:1m;

@@ -6,6 +6,9 @@ import { getRepository, syncRepository } from "../api/repositories";
 import { getBranches, getCommit, getCommits, getFile, getTree, getMetricSummary, getMetric, type MetricName, type MetricSummary } from "../api/commits";
 import RepositoryTree from "../components/RepositoryTree";
 import FileDiff from "../components/FileDiff";
+import AiCodeSearch from "../components/ai/AiCodeSearch";
+import type { CodeSearchResult, CodeSearchHit } from "../api/codeSearch";
+import { searchHitsAtRevision, aiEvolutionMarkers } from "../api/searchNavigation";
 import ElementEvolution from "../components/ElementEvolution";
 import type { EvolutionNode } from "../types/evolution";
 import TimeLine from "../components/TimeLine";
@@ -19,6 +22,8 @@ import { FilterCheck } from "../components/filters/FilterInput";
 import AiCategories from "../components/ai/AiCategories";
 import type { Classification } from "../api/explicitAi";
 import RepositoryHeader from "../components/RepositoryHeader";
+import { useRepositoryLive } from "../hooks/useRepositoryLive";
+import { liveSelection } from "../api/repositoryLive";
 
 import MetricsExplorer from "../components/MetricsExplorer";
 
@@ -28,6 +33,7 @@ import type { Repository } from "../types/repository";
 import type { Commit, CommitDetail, FileChange, FileContent, RepositoryTree as Tree, RepositoryTreeNode, RepositoryMetrics } from "../types/git";
 
 const BASE_PLAY_INTERVAL_MS = 1200;
+class StaleLiveView extends Error {}
 
 export default function RepositoryPage() {
   const [filterPanelTarget, setFilterPanelTarget] = useState<HTMLDivElement | null>(null);
@@ -78,7 +84,9 @@ export default function RepositoryPage() {
   const [refactoringJob, setRefactoringJob] = useState<RefactoringJob | null>(null);
   const [refactoringLoading, setRefactoringLoading] = useState(false);
   const [refactoringError, setRefactoringError] = useState<string | null>(null);
-  const [focus, setFocus] = useState<{sha:string;path:string;line:number;endLine?:number;side:"before"|"after"}|null>(null);
+  const [onlyAiMatches, setOnlyAiMatches] = useState(false);
+  const [searchResult, setSearchResult] = useState<CodeSearchResult | null>(null);
+  const [focus, setFocus] = useState<{sha:string;path:string;line:number;endLine?:number;side:"before"|"after";source?:"search"}|null>(null);
   const [evolutionSelectionToken, setEvolutionSelectionToken] = useState(0);
   const [repository, setRepository] = useState<Repository | null>(null);
   const [commits, setCommits] = useState<Commit[]>([]);
@@ -110,6 +118,11 @@ export default function RepositoryPage() {
     after: FileContent | null; before: FileContent | null; unavailable: boolean;
   } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [repositoryReady, setRepositoryReady] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [metricsRefresh, setMetricsRefresh] = useState(0);
+  const view = useRef({repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing});
+  view.current = {repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing};
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<MetricSummary | null>(null);
   const [details, setDetails] = useState<Partial<RepositoryMetrics>>({});
@@ -145,6 +158,9 @@ export default function RepositoryPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyRefreshVersion, setHistoryRefreshVersion] = useState(0);
   const historyHeadSha = commits[commits.length - 1]?.sha;
+  const headerRepository = useMemo(() => repository && loadedHistoryBranch === branch
+    ? {...repository, headSha: historyHeadSha} : repository,
+    [repository, loadedHistoryBranch, branch, historyHeadSha]);
   const updateCommitCoverage = useCallback((job: RefactoringJob) => {
     if (job.status !== "COMPLETED" && job.status !== "FAILED") return;
     setRefactoringCoverage(previous => {
@@ -228,8 +244,9 @@ export default function RepositoryPage() {
     if (target !== undefined) setIndex(target);
   };
   // fix: only filter changes should interrupt playback, not each advancing commit.
+  useEffect(() => { setPlaying(false); }, [authors, fromDate, toDate, messageQuery,
+    onlyRefactoringCommits, selectedRefactoringTypes, showRefactorings, aiCategory, aiTag]);
   useEffect(() => {
-    setPlaying(false);
     setIndex(current => filteredIndices.length && !filteredIndices.includes(current)
       ? filteredIndices[filteredIndices.length - 1] : current);
   }, [filteredIndices]);
@@ -321,43 +338,64 @@ export default function RepositoryPage() {
   const currentRefactorings = showRefactorings && refactoringJob?.commit_sha === selected?.sha && refactoringJob?.status === "COMPLETED" ? (refactoringJob.refactorings ?? []).filter(r => selectedRefactoringTypes.length === 0 || selectedRefactoringTypes.includes(r.type)) : [];
   const refactoredPaths = [...new Set(currentRefactorings.flatMap(r=>[...r.before_locations,...r.after_locations].map(l=>l.filePath).filter((v):v is string=>Boolean(v))))];
   const refactoringTypesByPath = Object.fromEntries(refactoredPaths.map(path => [path, [...new Set(currentRefactorings.filter(r => [...r.before_locations, ...r.after_locations].some(l => l.filePath === path)).map(r => r.type))]]));
-  const highlightsForFile = (path:string) => [...(focus && focus.path === path && focus.sha === selected?.sha ? [{startLine:focus.line,endLine:focus.endLine ?? focus.line,side:"after" as const}] : []), ...currentRefactorings.flatMap(r=>[...r.before_locations.map(l=>({...l,side:"before" as const})),...r.after_locations.map(l=>({...l,side:"after" as const}))]).filter(l=>l.filePath===path && l.startLine != null).map(l=>({startLine:l.startLine!,endLine:l.endLine ?? l.startLine!,side:l.side}))];
-  const loadHistory = useCallback(async (repositoryId: string, preferSha?: string) => {
-    const history = await getCommits(repositoryId, branch || undefined);
-    setCommits(history);
-    setLoadedHistoryBranch(branch);
-    if (!history.length) {
-      setIndex(0);
-      return;
-    }
-    const preferred = preferSha ? history.findIndex((c) => c.sha === preferSha) : -1;
-    setIndex(preferred >= 0 ? preferred : history.length - 1);
-  }, [branch]);
-
+  const highlightsForFile = (path:string) => [...(focus && focus.source !== "search" && focus.path === path && focus.sha === selected?.sha ? [{startLine:focus.line,endLine:focus.endLine ?? focus.line,side:"after" as const}] : []), ...currentRefactorings.flatMap(r=>[...r.before_locations.map(l=>({...l,side:"before" as const})),...r.after_locations.map(l=>({...l,side:"after" as const}))]).filter(l=>l.filePath===path && l.startLine != null).map(l=>({startLine:l.startLine!,endLine:l.endLine ?? l.startLine!,side:l.side}))];
   useEffect(() => {
-    if (!repoKey) {
-      setError("Missing repository key.");
-      return;
-    }
+    if (!repoKey) { setError("Missing repository key."); return; }
+    const version = ++requestVersion.current;
+    let active = true;
+    setRepositoryReady(false);
+    setSwitchingBranch(true);
     setError(null);
+    setLiveError(null);
     Promise.all([getRepository(repoKey), getBranches(repoKey)])
       .then(async ([repo, availableBranches]) => {
+        if (!active || requestVersion.current !== version) return;
         const initialBranch = availableBranches.includes(repo.branch) ? repo.branch : availableBranches[0] || "";
-        const version = ++requestVersion.current;
-        setBranches(availableBranches);
-        setBranch(initialBranch);
-        setRepository(repo as Repository);
-        setMetrics(null);
-        setDetails({});
+        setBranches(availableBranches); setBranch(initialBranch); setRepository(repo);
+        setMetrics(null); setDetails({});
         loadSummary(repoKey, initialBranch, version);
         const history = await getCommits(repoKey, initialBranch || undefined);
-        if (requestVersion.current !== version) return;
-        setCommits(history);
-        setLoadedHistoryBranch(initialBranch);
+        if (!active || requestVersion.current !== version) return;
+        setCommits(history); setLoadedHistoryBranch(initialBranch);
         setIndex(history.length ? history.length - 1 : 0);
+        setRepositoryReady(true);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load repository."));
+      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Could not load repository."); })
+      .finally(() => { if (active) setSwitchingBranch(false); });
+    return () => { active = false; requestVersion.current++; };
   }, [repoKey]);
+
+  const refreshRepository = useCallback(async () => {
+    const current = view.current;
+    if (!repoKey || current.repoKey !== repoKey || !repositoryReady) return;
+    const started = requestVersion.current;
+    try {
+      const [repo, available] = await Promise.all([getRepository(repoKey), getBranches(repoKey)]);
+      const activeBranch = available.includes(current.branch) ? current.branch
+        : available.includes(repo.branch) ? repo.branch : available[0] || "";
+      const history = await getCommits(repoKey, activeBranch || undefined);
+      if (view.current.repoKey !== repoKey) return;
+      if (requestVersion.current !== started || view.current.branch !== current.branch) throw new StaleLiveView();
+      const version = ++requestVersion.current;
+      setRepository(repo); setBranches(available); setBranch(activeBranch);
+      setCommits(history); setLoadedHistoryBranch(activeBranch);
+      const latestView = view.current;
+      setIndex(activeBranch === current.branch
+        ? liveSelection(history, latestView.selectedSha, latestView.head, latestView.playing)
+        : Math.max(0, history.length - 1));
+      if (activeBranch !== current.branch) {
+        setPlaying(false); setSelectedPath(null); setDisplayedFileFrame(null);
+      }
+      detailCache.current.clear(); setDetails({}); setMetricErrors({});
+      setMetricsRefresh(value => value + 1);
+      loadSummary(repoKey, activeBranch, version);
+      setLiveError(null);
+    } catch (err) {
+      if (!(err instanceof StaleLiveView) && view.current.repoKey === repoKey) setLiveError(err instanceof Error ? err.message : "Live refresh failed; use Sync repository to retry.");
+      throw err;
+    }
+  }, [repoKey, repositoryReady]);
+  const liveState = useRepositoryLive(repoKey, repositoryReady && repository?.id === repoKey, refreshRepository);
 
   useEffect(() => {
     if (!metricsOpen || !repoKey) return;
@@ -377,7 +415,7 @@ export default function RepositoryPage() {
         if (requestVersion.current === version) setMetricErrors(previous => ({ ...previous, [name]: err instanceof Error ? err.message : "Could not load metric" }));
       });
     });
-  }, [metricsOpen, repoKey, branch]);
+  }, [metricsOpen, repoKey, branch, metricsRefresh]);
 
   const changeBranch = async (nextBranch: string) => {
     if (!repoKey || nextBranch === branch) return;
@@ -464,6 +502,37 @@ export default function RepositoryPage() {
     setDisplayedFileFrame(previous => previous?.path === node.filePath && previous.sha === node.sha ? previous : null);
     setFocus({sha:node.sha,path:node.filePath,line:node.startLine,endLine:node.endLine,side:"after"});
   };
+
+  const navigateSearch = (hit: CodeSearchHit) => {
+    const sha = hit.sha ?? selected?.sha;
+    if (!sha) return;
+    const target = commits.findIndex(commit => commit.sha === sha);
+    if (target < 0) { setError("This search revision is unavailable in the loaded branch history."); return; }
+    setPlaying(false); updateTreeWidth(Math.max(treeWidthRef.current, 25));
+    if (!filteredIndices.includes(target)) {
+      setAuthors([]); setFromDate(""); setToDate(""); setMessageQuery("");
+      setOnlyRefactoringCommits(false); setSelectedRefactoringTypes([]); setAiCategory(""); setAiTag("");
+    }
+    setIndex(target); setSelectedPath(hit.path); setSelectedChange(null);
+    setDisplayedFileFrame(previous => previous?.path === hit.path && previous.sha === sha ? previous : null);
+    setFocus({sha, path: hit.path, line: hit.startLine, endLine: hit.endLine, side: "after", source: "search"});
+  };
+  const activeSearch = searchResult?.scope === "HISTORY" || searchResult?.sha === selected?.sha ? searchResult : null;
+  const searchHits = searchHitsAtRevision(activeSearch, selected?.sha);
+  const aiMarkers = aiEvolutionMarkers(activeSearch);
+  const openAiEvolutionCommit = (sha: string) => {
+    const hits = activeSearch?.hits.filter(hit => (hit.sha ?? activeSearch.sha) === sha) ?? [];
+    const best = hits.reduce<CodeSearchHit | undefined>((previous, hit) => !previous || (hit.relevance ?? 0) > (previous.relevance ?? 0) ? hit : previous, undefined);
+    if (best) navigateSearch(best);
+  };
+  const searchRelevance: Record<string, number> = {};
+  const searchReasons: Record<string, string> = {};
+  for (const hit of searchHits) if (typeof hit.relevance === "number" && (searchRelevance[hit.path] === undefined || hit.relevance > searchRelevance[hit.path])) {
+    searchRelevance[hit.path] = hit.relevance;
+    searchReasons[hit.path] = hit.reason;
+  }
+  useEffect(() => { setSearchResult(null); setOnlyAiMatches(false); }, [repoKey, branch, historyHeadSha]);
+
 
   const backToTree = () => {
     setFocus(null);
@@ -556,15 +625,7 @@ export default function RepositoryPage() {
     setError(null);
     try {
       await syncRepository(repoKey);
-      frameCache.current.clear();fileCache.current.clear();
-      const repo = await getRepository(repoKey);
-      setRepository(repo as Repository);
-      await loadHistory(repoKey, repo.headSha);
-      const version = ++requestVersion.current;
-      setMetrics(null);
-      setDetails({});
-      detailCache.current.clear();
-      loadSummary(repoKey, branch, version);
+      await refreshRepository();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not synchronize repository.");
     } finally {
@@ -576,13 +637,14 @@ export default function RepositoryPage() {
     <main className="page extraction-page">
       <section className="extraction-card">
         <StableHeader
-          repository={repository}
+          repository={headerRepository}
           branches={branches}
           branch={branch}
           switchingBranch={switchingBranch}
           onBranchChange={changeBranch}
           metrics={metrics}
           syncing={syncing}
+          liveState={liveState}
           onSync={sync}
           metricsOpen={metricsOpen}
           aiControl={repoKey && repository && historyHeadSha ? <AiExplanation repoKey={repoKey} sha={historyHeadSha} type="REPOSITORY" label="Explain repo" panelTarget={aiPanelTarget} /> : undefined}
@@ -593,6 +655,7 @@ export default function RepositoryPage() {
         />
 
         {error && <ErrorMessage message={error} />}
+        {liveError && <ErrorMessage message={`Live update: ${liveError}`} />}
         {!repository && !error && <p>Loading repository...</p>}
 
         {repository && (
@@ -601,6 +664,8 @@ export default function RepositoryPage() {
             <section className="card timeline-explanation-layout">
               <div className="timeline-explanation-main">
               <TimeLine
+                aiMarkers={aiMarkers}
+                onAiMarkerSelect={openAiEvolutionCommit}
                 refactoringControl={<div className={`refactoring-compact ${showRefactorings ? "refactoring-mode-active" : ""}`}>
                   <FilterCheck label="Refactoring" checked={showRefactorings} disabled={refactoringPreferenceLoading || refactoringPreferenceSaving || !!refactoringPreferenceError} onChange={value=>void changeRefactoringMode(value)}/>
                   {refactoringPreferenceError && <ErrorMessage message="Refactoring settings unavailable" details={refactoringPreferenceError} busy={refactoringPreferenceLoading} onAction={()=>{ if(repoKey) { setRefactoringPreferenceError(null); setRefactoringPreferenceLoading(true); void getRefactoringSettings(repoKey).then(v=>setShowRefactorings(v.enabled)).catch(()=>setRefactoringPreferenceError("Could not load refactoring preference")).finally(()=>setRefactoringPreferenceLoading(false)); } }} /> }
@@ -647,6 +712,7 @@ export default function RepositoryPage() {
 
             </section>
 
+            {repoKey && selected && <details className="ai-code-search-addon"><summary>✦ AI code search</summary><AiCodeSearch key={`${repoKey}:${branch}:${historyHeadSha}`} repoKey={repoKey} sha={selected.sha} head={historyHeadSha ?? selected.sha} commits={commits} onStart={() => setPlaying(false)} onResults={value => { setSearchResult(value); if (!value) { setOnlyAiMatches(false); setFocus(previous => previous?.source === "search" ? null : previous); } }} onNavigate={navigateSearch}/></details> }
             <section ref={workspaceRef} className={`workspace-resizable ${!selectedPath ? "tree-only" : ""} ${treeHidden ? "tree-hidden" : ""}`} style={{"--tree-width":`${treeWidth}%`} as React.CSSProperties}>
               {treeHidden && selectedPath && <button type="button" className="restore-tree" onClick={()=>updateTreeWidth(25)}>☰ Show repository tree</button>}
               <div className="workspace-columns">
@@ -660,8 +726,9 @@ export default function RepositoryPage() {
                     {selectedPath && <button type="button" className="tree-collapse" onClick={backToTree} title="Back to tree">»</button>}
                   </div>
                 </div>
+                {activeSearch && searchHits.length > 0 && <label className="tree-ai-filter"><input type="checkbox" checked={onlyAiMatches} onChange={event => setOnlyAiMatches(event.target.checked)}/> Only search matches · {new Set(searchHits.map(hit => hit.path)).size} files</label>}
                 {tree ? (
-                  <RepositoryTree node={tree.root} onFileClick={openFile} selectedPath={selectedPath ?? undefined} changes={detail?.sha === selected?.sha ? detail.files : []} refactoredPaths={refactoredPaths} refactoringTypes={refactoringTypesByPath} />
+                  <RepositoryTree node={tree.root} onFileClick={openFile} selectedPath={selectedPath ?? undefined} changes={detail?.sha === selected?.sha ? detail.files : []} refactoredPaths={refactoredPaths} refactoringTypes={refactoringTypesByPath} aiPaths={searchHits.map(hit => hit.path)} aiRelevance={searchRelevance} aiReasons={searchReasons} aiMatchesOnly={searchHits.length > 0 && onlyAiMatches} />
                 ) : <p className="muted">{loadingFrame ? "Loading commit…" : "No tree loaded."}</p>}
               </div>
               {selectedPath && <div className="workspace-resize-handle" role="separator" aria-label="Resize repository tree" aria-orientation="vertical" tabIndex={0} onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={stopResize} onLostPointerCapture={stopResize} onDoubleClick={()=>updateTreeWidth(18)} onKeyDown={event=>{if(event.key==="ArrowLeft"||event.key==="ArrowRight"){event.preventDefault();updateTreeWidth(treeWidthRef.current+(event.key==="ArrowRight"?5:-5));}}}><span /></div>}
@@ -678,11 +745,11 @@ export default function RepositoryPage() {
                       <>
                         <p className="muted"><strong>{displayedFileFrame.change.changeType}</strong> · +{displayedFileFrame.change.additions} / -{displayedFileFrame.change.deletions}
                         {displayedFileFrame.change.changeType === "RENAME" && displayedFileFrame.change.oldPath ? ` · from ${displayedFileFrame.change.oldPath}` : ""}</p>
-                        <FileDiff path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} change={displayedFileFrame.change} beforeContent={displayedFileFrame.before?.content} afterContent={displayedFileFrame.after?.content} />
+                        <FileDiff aiRanges={searchHits.filter(hit => hit.path === selectedPath && displayedFileFrame.sha === (hit.sha ?? activeSearch?.sha))} path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} change={displayedFileFrame.change} beforeContent={displayedFileFrame.before?.content} afterContent={displayedFileFrame.after?.content} />
                       </>
                     ) : displayedFileFrame.after ? (
                       <><p className="muted">Unchanged in this commit · {displayedFileFrame.after.size} bytes · {displayedFileFrame.after.commitSha.slice(0, 12)}</p>
-                      <FileDiff path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} content={displayedFileFrame.after.content} binary={displayedFileFrame.after.binary} /></>
+                      <FileDiff aiRanges={searchHits.filter(hit => hit.path === selectedPath && displayedFileFrame.sha === (hit.sha ?? activeSearch?.sha))} path={selectedPath ?? undefined} highlights={displayedFileFrame.sha === selected?.sha ? highlightsForFile(selectedPath) : []} refactorings={displayedFileFrame.sha === selected?.sha ? currentRefactorings.filter(r=>[...r.before_locations,...r.after_locations].some(l=>l.filePath===selectedPath)) : []} focusLine={focus?.sha === displayedFileFrame.sha && focus.path === selectedPath ? focus.line : undefined} focusSide={focus?.side} focusEndLine={focus?.endLine} content={displayedFileFrame.after.content} binary={displayedFileFrame.after.binary} /></>
                     ) : displayedFileFrame.unavailable ? (
                       <div className="file-unavailable"><h3>File unavailable at this commit</h3><p className="muted">Playback will continue and the file will appear when it exists.</p></div>
                     ) : <p className="muted">No file content at this commit.</p>}

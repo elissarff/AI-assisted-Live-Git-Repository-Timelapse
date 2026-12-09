@@ -22,6 +22,7 @@ import com.timelapse.backend.types.MonitoringType;
 
 @Service
 public class RepositorySyncService {
+
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final GitRepositoryService gitRepositoryService;
     private final GitMiningService gitMiningService;
@@ -29,6 +30,20 @@ public class RepositorySyncService {
     private final com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis;
     private final com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis;
     private final com.timelapse.backend.service.security.RepositoryLimits limits;
+    private final com.timelapse.backend.service.live.RepositoryLiveUpdates liveUpdates;
+    private com.timelapse.backend.service.retrieval.CodeIndex codeIndex;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setCodeIndex(com.timelapse.backend.service.retrieval.CodeIndex codeIndex) {
+        this.codeIndex = codeIndex;
+    }
+
+    private void queueIndex(RepositoryEntity repo, String head) {
+        if (codeIndex != null) try {
+            codeIndex.request(repo.getId(), head, true);
+        } catch (Exception ignored) {
+            /* Local indexing must not break Git sync. */ }
+    }
     private final ConcurrentHashMap<Long, ReentrantLock> repositoryLocks = new ConcurrentHashMap<>();
 
     public RepositorySyncService(
@@ -38,7 +53,8 @@ public class RepositorySyncService {
             GitHubTokenService gitHubTokenService,
             com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis,
             com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis,
-            com.timelapse.backend.service.security.RepositoryLimits limits
+            com.timelapse.backend.service.security.RepositoryLimits limits,
+            com.timelapse.backend.service.live.RepositoryLiveUpdates liveUpdates
     ) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.gitRepositoryService = gitRepositoryService;
@@ -47,6 +63,7 @@ public class RepositorySyncService {
         this.refactoringAnalysis = refactoringAnalysis;
         this.aiCommitAnalysis = aiCommitAnalysis;
         this.limits = limits;
+        this.liveUpdates = liveUpdates;
     }
 
     public SyncResultDto sync(String repoKey) throws Exception {
@@ -63,17 +80,24 @@ public class RepositorySyncService {
 
     public SyncResultDto sync(Long repositoryId) throws Exception {
         ReentrantLock lock = repositoryLocks.computeIfAbsent(repositoryId, ignored -> new ReentrantLock());
-        if (!lock.tryLock()) throw new org.springframework.web.server.ResponseStatusException(
-                org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "This repository is already syncing");
+        if (!lock.tryLock()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "This repository is already syncing");
+        }
         boolean admitted = false;
         try {
             limits.acquireSync();
             admitted = true;
             RepositoryEntity repository = repositoryJpaRepository.findById(repositoryId)
                     .orElseThrow(() -> new IllegalArgumentException("Repository not found: " + repositoryId));
-            return doSync(repository);
+            SyncResultDto result = doSync(repository);
+            // A successful fetch can change any branch, even when default HEAD is unchanged.
+            liveUpdates.changed(repository.getRepoKey());
+            return result;
         } finally {
-            if (admitted) limits.releaseSync();
+            if (admitted) {
+                limits.releaseSync();
+            }
             lock.unlock();
             // Keep the bounded set of registered repository locks; removing an unlocked
             // entry can race another thread acquiring it and allow duplicate syncs.
@@ -103,6 +127,7 @@ public class RepositorySyncService {
             throw new IllegalStateException("Unable to resolve branch '" + repository.getDefaultBranch() + "' for repository " + repository.getRepoKey());
         }
 
+        queueIndex(repository, currentSha);
         OffsetDateTime syncedAt = OffsetDateTime.now();
         if (currentSha.equals(previousSha)) {
             repository.setLastCheckedAt(syncedAt);
@@ -120,10 +145,14 @@ public class RepositorySyncService {
         repository.setLastCheckedAt(syncedAt);
         repositoryJpaRepository.save(repository);
         // Queue only; never wait for mining before returning the Git sync result.
-        try { refactoringAnalysis.enqueueFromSync(repository.getId(), commits.stream().map(CommitDto::sha).toList()); }
-        catch (Exception ignored) { /* refactoring failures must not break Git sync */ }
-        try { aiCommitAnalysis.enqueueFromSync(repository.getId(), commits.stream().map(CommitDto::sha).toList()); }
-        catch (Exception ignored) { /* AI failures must not break Git sync */ }
+        try {
+            refactoringAnalysis.enqueueFromSync(repository.getId(), commits.stream().map(CommitDto::sha).toList());
+        } catch (Exception ignored) {
+            /* refactoring failures must not break Git sync */ }
+        try {
+            aiCommitAnalysis.enqueueFromSync(repository.getId(), commits.stream().map(CommitDto::sha).toList());
+        } catch (Exception ignored) {
+            /* AI failures must not break Git sync */ }
 
         return new SyncResultDto(repository.getRepoKey().toString(), previousSha, currentSha,
                 true, commits.size(), commits.size(), commits, syncedAt);

@@ -100,3 +100,29 @@
 /* Keep Git colors and amber evidence while marking the selected evolution element in blue. */
 .code-viewer .code-viewer-line.code-viewer-focused-element { box-shadow:inset 4px 0 #2563eb; }
 .code-viewer .code-viewer-line.code-viewer-focused-element .code-viewer-line-number { color:#1d4ed8; font-weight:750; }
+
+.code-viewer .code-viewer-line.code-viewer-ai-match code{background:var(--ai-highlight);color:#3b0764}.code-viewer-ai-legend{padding:8px 14px;font-size:12px;background:#f5f3ff;color:#6d28d9;border-bottom:1px solid #ddd6fe}
+
+/* FileDiff-only presentation: keep the surrounding repository layout intact. */
+.code-viewer{border-color:#dbe3ee;border-radius:9px;box-shadow:0 1px 3px #0f172a06}
+.code-viewer .code-viewer-toolbar{background:#f8fafc;padding:12px 14px;border-color:#e2e8f0}
+.code-viewer .code-viewer-filename{font-size:13px;letter-spacing:0}
+.code-viewer .code-viewer-tabs{background:#e9eef5;border-radius:6px}
+.code-viewer .code-viewer-tabs button.active{color:#1d4ed8;box-shadow:0 1px 2px #0f172a10}
+.code-viewer .code-viewer-scroll{font-size:13px;line-height:24px;background:#fff}
+.code-viewer .code-viewer-line{min-height:24px}
+.code-viewer .code-viewer-line-number{color:#94a3b8;background:#f8fafc;border-color:#edf1f7}
+.code-viewer .code-viewer-line code{color:#273244}
+.code-viewer .code-viewer-footer{background:#f8fafc;border-color:#e2e8f0;font-size:11px}
+.code-viewer .refactoring-inline-compare{padding:16px;background:#f8fafc}
+.code-viewer .refactoring-compare-legend{margin:0 0 12px;font-size:11px;color:#64748b}
+.code-viewer .refactoring-compare-legend mark{background:#fef08a;color:#3b0764;padding:1px 4px}
+.code-viewer .refactoring-source-panel{min-width:0;border:1px solid #dbe3ee;border-radius:8px;overflow:hidden;background:#fff}
+.code-viewer .refactoring-source-panel .refactoring-column-heading{margin:0;padding:9px 12px;background:#f1f5f9;border-bottom:1px solid #e2e8f0}
+.code-viewer .refactoring-source-path{padding:9px 12px;color:#64748b;border-bottom:1px solid #edf1f7;font-size:11px;overflow-wrap:anywhere}
+.code-viewer .refactoring-source-scroll{overflow:auto;max-height:420px;padding:8px 0;font:12px/23px ui-monospace,SFMono-Regular,Menlo,monospace}
+.code-viewer .refactoring-source-line{display:flex;white-space:pre;min-width:max-content}
+.code-viewer .refactoring-source-line>span{width:42px;flex-shrink:0;text-align:right;padding-right:12px;color:#94a3b8;background:#f8fafc;user-select:none}
+.code-viewer .refactoring-source-line>code{padding-right:12px;font:inherit;color:#273244}
+.code-viewer .refactoring-source-line.source-changed>code{background:#fef08a;color:#3b0764}
+.code-viewer .refactoring-source-unavailable{padding:12px;font:12px/1.6 system-ui;color:#64748b;white-space:normal}

@@ -34,14 +34,19 @@ public final class GitTransferBudget implements ProgressMonitor {
             Path existing = Files.exists(directory) ? directory : directory.getParent();
             if (Files.getFileStore(existing).getUsableSpace() < minFreeBytes) return cancelled = true;
             if (Files.exists(directory)) {
-                long total = 0;
-                try (var paths = Files.walk(directory)) {
-                    var iterator = paths.filter(Files::isRegularFile).iterator();
-                    while (iterator.hasNext()) {
-                        total += Files.size(iterator.next());
-                        if (total > maxBytes) return cancelled = true;
+                long[] total = {0};
+                Files.walkFileTree(directory, new java.nio.file.SimpleFileVisitor<Path>() {
+                    @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attributes) {
+                        if (attributes.isRegularFile()) total[0] += attributes.size();
+                        return total[0] > maxBytes ? java.nio.file.FileVisitResult.TERMINATE : java.nio.file.FileVisitResult.CONTINUE;
                     }
-                }
+                    @Override public java.nio.file.FileVisitResult visitFileFailed(Path file, java.io.IOException error) throws java.io.IOException {
+                        // Git creates/removes lock and GC files while a fetch completes.
+                        if (error instanceof java.nio.file.NoSuchFileException) return java.nio.file.FileVisitResult.CONTINUE;
+                        throw error;
+                    }
+                });
+                if (total[0] > maxBytes) return cancelled = true;
             }
         } catch (java.io.IOException ex) { return cancelled = true; }
         return false;

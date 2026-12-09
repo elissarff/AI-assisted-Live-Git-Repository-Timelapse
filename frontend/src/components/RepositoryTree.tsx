@@ -1,5 +1,6 @@
 import "./RepositoryTree.scss";
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
+import { pathRelevance, relevanceColor, relevanceLabel, validRelevance } from "../api/searchHighlights";
 import type { FileChange, RepositoryTreeNode } from "../types/git";
 
 type Props = {
@@ -8,6 +9,10 @@ type Props = {
   selectedPath?: string;
   changes?: FileChange[];
   depth?: number;
+  aiPaths?: string[];
+  aiMatchesOnly?: boolean;
+  aiRelevance?: Record<string, number>;
+  aiReasons?: Record<string, string>;
   refactoredPaths?: string[];
   refactoringTypes?: Record<string, string[]>;
 };
@@ -36,7 +41,10 @@ function directoryHasChanges(path: string, changes: FileChange[]) {
 
 
 
-function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth = 0, refactoredPaths = [], refactoringTypes = {} }: Props) {
+const EMPTY_PATHS: string[] = [];
+const EMPTY_SCORES: Record<string, number> = {};
+
+function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth = 0, refactoredPaths = [], refactoringTypes = {}, aiPaths = EMPTY_PATHS, aiMatchesOnly = false, aiRelevance = EMPTY_SCORES, aiReasons = {} }: Props) {
   const isDirectory = node.type === "DIRECTORY";
   const isRoot = depth === 0 && !node.name;
   const change = !isDirectory ? changeForPath(node.path, changes) : undefined;
@@ -46,7 +54,12 @@ function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth =
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(
     () => new Set()
   );
+  const aiCount = new Set(aiPaths.filter(path => isDirectory ? (!node.path || path.startsWith(`${node.path}/`)) : path === node.path)).size;
+  useEffect(() => {
+    if (aiCount || (selectedPath && selectedPath.startsWith(`${node.path}/`))) setCollapsedPaths(previous => previous.size ? new Set() : previous);
+  }, [aiCount, aiPaths, selectedPath, node.path]);
   const collapsed = collapsedPaths.has(node.path);
+  const relevance = pathRelevance(aiRelevance, node.path, isDirectory);
 
   function toggleFolder(path: string) {
     setCollapsedPaths(previous => {
@@ -62,16 +75,18 @@ function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth =
     });
   }
 
+  if (aiMatchesOnly && !isRoot && !aiCount) return null;
+
   return (
     <div>
       {!isRoot && (
         <div
-          className={`tree-row ${changeClass} ${directoryChanged ? "directory-changed" : ""}`}
-          style={{ paddingLeft: `${depth * 18}px` }}
+          className={`tree-row ${validRelevance(relevance) ? "tree-ai-reviewed" : ""} ${aiCount ? "tree-ai-match" : ""} ${changeClass} ${directoryChanged ? "directory-changed" : ""}`}
+          style={{ paddingLeft: `${depth * 18}px`, "--ai-highlight": relevanceColor(relevance)} as React.CSSProperties}
         >
           {isDirectory ? (
             <span className="directory-label" style={{ cursor: "pointer" }} onClick={() => toggleFolder(node.path)}>
-              <span aria-hidden="true">{collapsed? "▸" : "▾"}</span> {node.name}/
+              <span aria-hidden="true">{collapsed? "▸" : "▾"}</span> {node.name}/ {aiCount > 0 && <span className="tree-ai-badge" title="Files relevant to your search">✦ {aiCount}{validRelevance(relevance) ? ` · ${relevanceLabel(relevance)}` : ""}</span>}
               </span>
 
           ) : (
@@ -80,11 +95,12 @@ function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth =
               className={`file-link ${selectedPath === node.path ? "selected" : ""}`}
               onClick={() => onFileClick(node, change)}
               disabled={node.type === "SUBMODULE"}
-              title={node.path}
+              title={aiReasons[node.path] ? `${node.path}\nAI assessment of retrieved code: ${aiReasons[node.path]}` : node.path}
             >
               <span className="file-icon" aria-hidden="true">•</span><span className="file-name">{node.name}</span>
               {refactoredPaths.includes(node.path) && (refactoringTypes[node.path] ?? ["REFACTORING"]).slice(0, 2).map(type => <span key={type} className="change-badge refactored-badge" title="Select this file to inspect the refactoring">{type.replaceAll("_", " ")}</span>)}
               {(refactoringTypes[node.path]?.length ?? 0) > 2 && <span className="change-badge refactored-badge">+{refactoringTypes[node.path].length - 2}</span>}
+              {aiCount > 0 && <span className="tree-ai-badge" title={aiReasons[node.path] ? `AI assessment of retrieved code: ${aiReasons[node.path]}` : undefined}>{validRelevance(relevance) ? `✦ ${relevanceLabel(relevance)}` : "✦ Candidate"}</span>}
               {change && <span className={`change-badge ${changeClass}`}>{change.changeType}</span>}
             </button>
           )}
@@ -97,12 +113,16 @@ function RepositoryTree({ node, onFileClick, selectedPath, changes = [], depth =
           onFileClick={onFileClick}
           selectedPath={selectedPath}
           changes={changes}
+          aiPaths={aiPaths}
+          aiMatchesOnly={aiMatchesOnly}
+          aiRelevance={aiRelevance}
+          aiReasons={aiReasons}
           refactoredPaths={refactoredPaths}
           refactoringTypes={refactoringTypes}
           depth={isRoot ? depth : depth + 1}
         />
       ))}
-      {isDirectory && deletedDirectlyUnder(node.path, changes).map((change) => {
+      {isDirectory && !aiMatchesOnly && deletedDirectlyUnder(node.path, changes).map((change) => {
         const path = change.oldPath!;
         const name = path.split("/").pop() ?? path;
         const ghostDepth = isRoot ? depth : depth + 1;

@@ -23,7 +23,10 @@ public class RepositoryPollingService {
 
     @Scheduled(fixedDelayString = "${app.repository.poll-interval-ms:300000}")
     public void pollPublicRepositories() {
-        for (RepositoryEntity repository : repositoryJpaRepository.findAllByMonitoringType(MonitoringType.POLLING)) {
+        // Reuse the existing poller as catch-up for missed/busy GitHub App deliveries.
+        var monitored = new java.util.ArrayList<>(repositoryJpaRepository.findAllByMonitoringType(MonitoringType.POLLING));
+        monitored.addAll(repositoryJpaRepository.findAllByMonitoringType(MonitoringType.GITHUB_APP));
+        for (RepositoryEntity repository : monitored) {
             try {
                 var result = repositorySyncService.sync(repository.getId());
                 log.info("Polling sync repository={} changed={} commitsProcessed={}",

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:categorization": "node --test tests/categorizationRun.test.mjs"
+    "test:categorization": "node --test tests/categorizationRun.test.mjs",
+    "test:live": "node --test tests/repositoryLive.test.mjs"
   },
   "dependencies": {
     "ag-charts-community": "^14.2.0",

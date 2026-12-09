@@ -8,6 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
@@ -90,6 +92,40 @@ class RepositorySyncServiceTest {
         verify(f.git).fetch(any(), eq("x-access-token"), isNull());
     }
 
+    @Test void unchangedDefaultHeadStillNotifiesForNonDefaultBranchUpdates() throws Exception {
+        Fixture f=fixture(MonitoringType.POLLING,"same");
+        when(f.git.repositoryExists(any())).thenReturn(true);
+        when(f.git.getRemoteBranchHead(any(),eq("main"))).thenReturn("same");
+        f.service.sync(1L);
+        verify(f.live).changed(f.entity.getRepoKey());
+    }
+
+    @Test void failedFetchDoesNotPublishAndReleasesTheSyncLock() throws Exception {
+        Fixture f=fixture(MonitoringType.POLLING,"same");
+        when(f.git.repositoryExists(any())).thenReturn(true);
+        doThrow(new java.io.IOException("offline")).doNothing().when(f.git).fetch(any(),eq("x-access-token"),isNull());
+        assertThrows(java.io.IOException.class,()->f.service.sync(1L));
+        verify(f.live,never()).changed(any());
+        when(f.git.getRemoteBranchHead(any(),eq("main"))).thenReturn("same");
+        f.service.sync(1L);
+    }
+
+    @Test void overlappingSyncsReuseTheExistingPerRepositoryLock() throws Exception {
+        Fixture f=fixture(MonitoringType.POLLING,"same");
+        when(f.git.repositoryExists(any())).thenReturn(true);
+        when(f.git.getRemoteBranchHead(any(),eq("main"))).thenReturn("same");
+        var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(inv->{entered.countDown();assertTrue(release.await(5,java.util.concurrent.TimeUnit.SECONDS));return null;})
+            .when(f.git).fetch(any(),eq("x-access-token"),isNull());
+        var worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try{
+            var first=worker.submit(()->{try{return f.service.sync(1L);}catch(Exception ex){throw new RuntimeException(ex);}});
+            assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            var busy=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->f.service.sync(1L));
+            assertEquals(429,busy.getStatusCode().value());release.countDown();first.get(5,java.util.concurrent.TimeUnit.SECONDS);
+        }finally{release.countDown();worker.shutdownNow();}
+    }
+
     private Fixture fixture(MonitoringType type, String sha) throws Exception {
         RepositoryJpaRepository repository = mock(RepositoryJpaRepository.class);
         GitRepositoryService git = mock(GitRepositoryService.class);
@@ -110,10 +146,11 @@ class RepositorySyncServiceTest {
         entity.setLastProcessedSha(sha);
         when(repository.findById(1L)).thenReturn(Optional.of(entity));
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        return new Fixture(new RepositorySyncService(repository, git, gitMining, token, refactoring, aiCommitAnalysis, mock(com.timelapse.backend.service.security.RepositoryLimits.class)), repository, git, gitMining, token, entity, refactoring);
+        var live=mock(com.timelapse.backend.service.live.RepositoryLiveUpdates.class);
+        return new Fixture(new RepositorySyncService(repository, git, gitMining, token, refactoring, aiCommitAnalysis, mock(com.timelapse.backend.service.security.RepositoryLimits.class), live), repository, git, gitMining, token, entity, refactoring, live);
     }
 
     private record Fixture(RepositorySyncService service, RepositoryJpaRepository repository,
                            GitRepositoryService git, GitMiningService gitMining, GitHubTokenService token, RepositoryEntity entity,
-                           RefactoringAnalysisService refactoring) {}
+                           RefactoringAnalysisService refactoring, com.timelapse.backend.service.live.RepositoryLiveUpdates live) {}
 }

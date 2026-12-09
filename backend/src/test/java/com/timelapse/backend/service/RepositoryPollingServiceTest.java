@@ -14,7 +14,7 @@ import com.timelapse.backend.types.MonitoringType;
 
 class RepositoryPollingServiceTest {
     @Test
-    void pollsOnlyPollingRepositoriesReturnedByRepositoryQuery() throws Exception {
+    void pollsPublicAndAppRepositoriesUsingTheExistingSyncService() throws Exception {
         RepositoryJpaRepository repository = mock(RepositoryJpaRepository.class);
         RepositorySyncService syncService = mock(RepositorySyncService.class);
         RepositoryEntity polling = new RepositoryEntity();
@@ -22,11 +22,14 @@ class RepositoryPollingServiceTest {
         idField.setAccessible(true);
         idField.set(polling, 42L);
         when(repository.findAllByMonitoringType(MonitoringType.POLLING)).thenReturn(List.of(polling));
+        RepositoryEntity app = new RepositoryEntity(); idField.set(app, 43L);
+        when(repository.findAllByMonitoringType(MonitoringType.GITHUB_APP)).thenReturn(List.of(app));
 
         new RepositoryPollingService(repository, syncService).pollPublicRepositories();
 
         verify(repository).findAllByMonitoringType(MonitoringType.POLLING);
         verify(syncService).sync(42L);
+        verify(syncService).sync(43L);
         verifyNoMoreInteractions(syncService);
     }
 }

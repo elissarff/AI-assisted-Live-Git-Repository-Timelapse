@@ -12,13 +12,14 @@ type Props = {
   onBranchChange: (branch: string) => void;
   metrics: Pick<RepositoryMetrics, "totalCommits" | "contributorCount" | "repositoryAgeDays" | "codeChurn" | "totalAdditions" | "totalDeletions"> | null;
   syncing: boolean;
+  liveState: "connecting" | "live" | "reconnecting";
   onSync: () => void;
   onExploreMetrics: () => void;
   metricsOpen: boolean;
   aiControl?: ReactNode;
 };
 
-export default function RepositoryHeader({ repository, branches, branch, switchingBranch, onBranchChange, metrics, syncing, onSync, onExploreMetrics, metricsOpen, aiControl }: Props) {
+export default function RepositoryHeader({ repository, branches, branch, switchingBranch, onBranchChange, metrics, syncing, liveState, onSync, onExploreMetrics, metricsOpen, aiControl }: Props) {
   const format = (value: number) => value.toLocaleString();
   return <>
     <Link className="repository-back-link" to="/repositories"><span aria-hidden="true">←</span> <span>All repositories</span></Link>
@@ -43,6 +44,10 @@ export default function RepositoryHeader({ repository, branches, branch, switchi
                   <svg className="branch-select-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </div>
               </div>
+              <span className={`repository-live-status ${liveState}`} role="status"
+                title="Repository changes arrive automatically. Historical selections stay in place.">
+                <span aria-hidden="true">●</span> {liveState === "live" ? "Live updates on" : liveState === "connecting" ? "Connecting live updates…" : "Reconnecting live updates…"}
+              </span>
               {aiControl}
               <button type="button" className="sync-action" onClick={onSync} disabled={syncing}><span aria-hidden="true">↻</span> {syncing ? "Syncing…" : "Sync repository"}</button>
             </div>

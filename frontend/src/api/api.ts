@@ -41,13 +41,9 @@ async function request<T>(
   });
 
   if (!response.ok) {
-    let errorData: unknown;
-
-    try {
-      errorData = await response.json();
-    } catch {
-      errorData = await response.text();
-    }
+    const errorText = await response.text();
+    let errorData: unknown = errorText;
+    try { errorData = JSON.parse(errorText); } catch { /* Non-JSON responses still have a readable body. */ }
 
     throw new ApiError(
       response.status,

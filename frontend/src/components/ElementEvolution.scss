@@ -19,3 +19,19 @@
 .element-evolution-locations button{display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0;flex:1 1 220px}
 .element-evolution-locations span,.element-evolution-locations code{overflow-wrap:anywhere}
 .element-evolution-locations small{color:#64748b}
+
+.evolution-player{border:1px solid #e2e8f0;border-radius:6px;padding:12px;background:#fff}
+.evolution-player-heading,.evolution-preview header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.evolution-player-heading span,.evolution-preview header span{font-size:12px;color:#64748b}
+.evolution-slider{display:flex;align-items:center;gap:12px;margin:14px 0}.evolution-slider input{width:100%;accent-color:#2563eb}
+.evolution-stops{display:flex;overflow:auto;gap:8px;padding:2px 2px 14px;margin-bottom:12px;border-bottom:1px solid #e2e8f0}
+.element-evolution .evolution-stops button{flex-shrink:0;border-radius:20px}.element-evolution .evolution-stops .is-active{background:#eff6ff;border-color:#2563eb;color:#1d4ed8}.element-evolution .evolution-stops .is-inferred{border-style:dashed}
+.evolution-preview-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.evolution-preview-columns>section{min-width:0;border:1px solid #dbe3ee;background:#fff;border-radius:9px;overflow:hidden}
+.evolution-preview.is-inferred .evolution-preview-columns>section{border-style:dashed}
+.evolution-preview header{background:#f1f5f9;padding:10px;font-size:12px}.evolution-preview section>p{padding:0 10px;font-size:12px;overflow-wrap:anywhere;min-height:38px}
+.evolution-source{max-height:460px;overflow:auto;font:12px/22px ui-monospace,SFMono-Regular,monospace;border-top:1px solid #e2e8f0}
+.evolution-source>div{display:flex;min-width:max-content;white-space:pre}.evolution-source>div>span{width:45px;flex-shrink:0;text-align:right;padding-right:12px;user-select:none;color:#94a3b8;background:#f8fafc}.evolution-source code{padding-right:12px;font:inherit}.evolution-source .source-changed code{background:#fef08a;color:#422006}.evolution-preview mark{background:#fef08a;padding:1px 4px}
+@media(max-width:850px){.evolution-preview-columns{grid-template-columns:1fr}}
+
+.evolution-comparison-addon{margin:12px 0}.evolution-comparison-addon>summary{cursor:pointer;font-size:13px;color:#1d4ed8;padding:6px 0}
