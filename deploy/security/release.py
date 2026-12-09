@@ -156,6 +156,8 @@ def main():
             build(['/usr/local/bin/npm', 'run', 'build'], work / 'frontend', release_id + '-frontend')
             if (work / 'frontend/tests/categorizationRun.test.mjs').is_file():
                 build(['/usr/local/bin/npm', 'run', 'test:categorization'], work / 'frontend', release_id + '-frontend-tests')
+            if (work / 'frontend/tests/repositoryLive.test.mjs').is_file():
+                build(['/usr/local/bin/npm', 'run', 'test:live'], work / 'frontend', release_id + '-live-tests')
             build(['/usr/bin/mvn', '-B', '-ntp', 'clean', 'verify'], work / 'backend', release_id + '-backend')
             release = ROOT / release_id
             release.mkdir(mode=0o755)

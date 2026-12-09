@@ -30,6 +30,7 @@ public class RepositorySyncService {
     private final com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis;
     private final com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis;
     private final com.timelapse.backend.service.security.RepositoryLimits limits;
+    private final com.timelapse.backend.service.live.RepositoryLiveUpdates liveUpdates;
     private com.timelapse.backend.service.retrieval.CodeIndex codeIndex;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -52,7 +53,8 @@ public class RepositorySyncService {
             GitHubTokenService gitHubTokenService,
             com.timelapse.backend.service.refactoring.RefactoringAnalysisService refactoringAnalysis,
             com.timelapse.backend.service.ai.analysis.AiCommitAnalysisService aiCommitAnalysis,
-            com.timelapse.backend.service.security.RepositoryLimits limits
+            com.timelapse.backend.service.security.RepositoryLimits limits,
+            com.timelapse.backend.service.live.RepositoryLiveUpdates liveUpdates
     ) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.gitRepositoryService = gitRepositoryService;
@@ -61,6 +63,7 @@ public class RepositorySyncService {
         this.refactoringAnalysis = refactoringAnalysis;
         this.aiCommitAnalysis = aiCommitAnalysis;
         this.limits = limits;
+        this.liveUpdates = liveUpdates;
     }
 
     public SyncResultDto sync(String repoKey) throws Exception {
@@ -87,7 +90,10 @@ public class RepositorySyncService {
             admitted = true;
             RepositoryEntity repository = repositoryJpaRepository.findById(repositoryId)
                     .orElseThrow(() -> new IllegalArgumentException("Repository not found: " + repositoryId));
-            return doSync(repository);
+            SyncResultDto result = doSync(repository);
+            // A successful fetch can change any branch, even when default HEAD is unchanged.
+            liveUpdates.changed(repository.getRepoKey());
+            return result;
         } finally {
             if (admitted) {
                 limits.releaseSync();

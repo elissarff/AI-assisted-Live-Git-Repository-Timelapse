@@ -38,4 +38,20 @@ class ResourceLimitsTest {
         assertThrows(IllegalArgumentException.class,
                 () -> limits.checkRemoteSize("https://example.com/owner/repo.git", "secret"));
     }
+
+    @Test void disappearingGitLockFilesDoNotFailTheSizeCheck() throws Exception {
+        Files.write(directory.resolve("pack"), new byte[20]);
+        var running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var writer = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var task = writer.submit(() -> {
+            while (running.get()) try {
+                Files.write(directory.resolve("gc.log.lock"), new byte[1]);
+                Files.deleteIfExists(directory.resolve("gc.log.lock"));
+            } catch (java.io.IOException ignored) { }
+        });
+        try {
+            var budget = new GitTransferBudget(directory, 1000, 0, 30);
+            for (int i=0; i<100; i++) assertDoesNotThrow(budget::checkAfterTransfer);
+        } finally { running.set(false); task.get(5,java.util.concurrent.TimeUnit.SECONDS); writer.shutdownNow(); }
+    }
 }

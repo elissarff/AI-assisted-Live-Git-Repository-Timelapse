@@ -22,6 +22,8 @@ import { FilterCheck } from "../components/filters/FilterInput";
 import AiCategories from "../components/ai/AiCategories";
 import type { Classification } from "../api/explicitAi";
 import RepositoryHeader from "../components/RepositoryHeader";
+import { useRepositoryLive } from "../hooks/useRepositoryLive";
+import { liveSelection } from "../api/repositoryLive";
 
 import MetricsExplorer from "../components/MetricsExplorer";
 
@@ -31,6 +33,7 @@ import type { Repository } from "../types/repository";
 import type { Commit, CommitDetail, FileChange, FileContent, RepositoryTree as Tree, RepositoryTreeNode, RepositoryMetrics } from "../types/git";
 
 const BASE_PLAY_INTERVAL_MS = 1200;
+class StaleLiveView extends Error {}
 
 export default function RepositoryPage() {
   const [filterPanelTarget, setFilterPanelTarget] = useState<HTMLDivElement | null>(null);
@@ -115,6 +118,11 @@ export default function RepositoryPage() {
     after: FileContent | null; before: FileContent | null; unavailable: boolean;
   } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [repositoryReady, setRepositoryReady] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [metricsRefresh, setMetricsRefresh] = useState(0);
+  const view = useRef({repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing});
+  view.current = {repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing};
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<MetricSummary | null>(null);
   const [details, setDetails] = useState<Partial<RepositoryMetrics>>({});
@@ -150,6 +158,9 @@ export default function RepositoryPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyRefreshVersion, setHistoryRefreshVersion] = useState(0);
   const historyHeadSha = commits[commits.length - 1]?.sha;
+  const headerRepository = useMemo(() => repository && loadedHistoryBranch === branch
+    ? {...repository, headSha: historyHeadSha} : repository,
+    [repository, loadedHistoryBranch, branch, historyHeadSha]);
   const updateCommitCoverage = useCallback((job: RefactoringJob) => {
     if (job.status !== "COMPLETED" && job.status !== "FAILED") return;
     setRefactoringCoverage(previous => {
@@ -233,8 +244,9 @@ export default function RepositoryPage() {
     if (target !== undefined) setIndex(target);
   };
   // fix: only filter changes should interrupt playback, not each advancing commit.
+  useEffect(() => { setPlaying(false); }, [authors, fromDate, toDate, messageQuery,
+    onlyRefactoringCommits, selectedRefactoringTypes, showRefactorings, aiCategory, aiTag]);
   useEffect(() => {
-    setPlaying(false);
     setIndex(current => filteredIndices.length && !filteredIndices.includes(current)
       ? filteredIndices[filteredIndices.length - 1] : current);
   }, [filteredIndices]);
@@ -327,42 +339,63 @@ export default function RepositoryPage() {
   const refactoredPaths = [...new Set(currentRefactorings.flatMap(r=>[...r.before_locations,...r.after_locations].map(l=>l.filePath).filter((v):v is string=>Boolean(v))))];
   const refactoringTypesByPath = Object.fromEntries(refactoredPaths.map(path => [path, [...new Set(currentRefactorings.filter(r => [...r.before_locations, ...r.after_locations].some(l => l.filePath === path)).map(r => r.type))]]));
   const highlightsForFile = (path:string) => [...(focus && focus.source !== "search" && focus.path === path && focus.sha === selected?.sha ? [{startLine:focus.line,endLine:focus.endLine ?? focus.line,side:"after" as const}] : []), ...currentRefactorings.flatMap(r=>[...r.before_locations.map(l=>({...l,side:"before" as const})),...r.after_locations.map(l=>({...l,side:"after" as const}))]).filter(l=>l.filePath===path && l.startLine != null).map(l=>({startLine:l.startLine!,endLine:l.endLine ?? l.startLine!,side:l.side}))];
-  const loadHistory = useCallback(async (repositoryId: string, preferSha?: string) => {
-    const history = await getCommits(repositoryId, branch || undefined);
-    setCommits(history);
-    setLoadedHistoryBranch(branch);
-    if (!history.length) {
-      setIndex(0);
-      return;
-    }
-    const preferred = preferSha ? history.findIndex((c) => c.sha === preferSha) : -1;
-    setIndex(preferred >= 0 ? preferred : history.length - 1);
-  }, [branch]);
-
   useEffect(() => {
-    if (!repoKey) {
-      setError("Missing repository key.");
-      return;
-    }
+    if (!repoKey) { setError("Missing repository key."); return; }
+    const version = ++requestVersion.current;
+    let active = true;
+    setRepositoryReady(false);
+    setSwitchingBranch(true);
     setError(null);
+    setLiveError(null);
     Promise.all([getRepository(repoKey), getBranches(repoKey)])
       .then(async ([repo, availableBranches]) => {
+        if (!active || requestVersion.current !== version) return;
         const initialBranch = availableBranches.includes(repo.branch) ? repo.branch : availableBranches[0] || "";
-        const version = ++requestVersion.current;
-        setBranches(availableBranches);
-        setBranch(initialBranch);
-        setRepository(repo as Repository);
-        setMetrics(null);
-        setDetails({});
+        setBranches(availableBranches); setBranch(initialBranch); setRepository(repo);
+        setMetrics(null); setDetails({});
         loadSummary(repoKey, initialBranch, version);
         const history = await getCommits(repoKey, initialBranch || undefined);
-        if (requestVersion.current !== version) return;
-        setCommits(history);
-        setLoadedHistoryBranch(initialBranch);
+        if (!active || requestVersion.current !== version) return;
+        setCommits(history); setLoadedHistoryBranch(initialBranch);
         setIndex(history.length ? history.length - 1 : 0);
+        setRepositoryReady(true);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load repository."));
+      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Could not load repository."); })
+      .finally(() => { if (active) setSwitchingBranch(false); });
+    return () => { active = false; requestVersion.current++; };
   }, [repoKey]);
+
+  const refreshRepository = useCallback(async () => {
+    const current = view.current;
+    if (!repoKey || current.repoKey !== repoKey || !repositoryReady) return;
+    const started = requestVersion.current;
+    try {
+      const [repo, available] = await Promise.all([getRepository(repoKey), getBranches(repoKey)]);
+      const activeBranch = available.includes(current.branch) ? current.branch
+        : available.includes(repo.branch) ? repo.branch : available[0] || "";
+      const history = await getCommits(repoKey, activeBranch || undefined);
+      if (view.current.repoKey !== repoKey) return;
+      if (requestVersion.current !== started || view.current.branch !== current.branch) throw new StaleLiveView();
+      const version = ++requestVersion.current;
+      setRepository(repo); setBranches(available); setBranch(activeBranch);
+      setCommits(history); setLoadedHistoryBranch(activeBranch);
+      const latestView = view.current;
+      setIndex(activeBranch === current.branch
+        ? liveSelection(history, latestView.selectedSha, latestView.head, latestView.playing)
+        : Math.max(0, history.length - 1));
+      if (activeBranch !== current.branch) {
+        setPlaying(false); setSelectedPath(null); setDisplayedFileFrame(null);
+      }
+      detailCache.current.clear(); setDetails({}); setMetricErrors({});
+      setMetricsRefresh(value => value + 1);
+      loadSummary(repoKey, activeBranch, version);
+      setLiveError(null);
+    } catch (err) {
+      if (!(err instanceof StaleLiveView) && view.current.repoKey === repoKey) setLiveError(err instanceof Error ? err.message : "Live refresh failed; use Sync repository to retry.");
+      throw err;
+    }
+  }, [repoKey, repositoryReady]);
+  const liveState = useRepositoryLive(repoKey, repositoryReady && repository?.id === repoKey, refreshRepository);
 
   useEffect(() => {
     if (!metricsOpen || !repoKey) return;
@@ -382,7 +415,7 @@ export default function RepositoryPage() {
         if (requestVersion.current === version) setMetricErrors(previous => ({ ...previous, [name]: err instanceof Error ? err.message : "Could not load metric" }));
       });
     });
-  }, [metricsOpen, repoKey, branch]);
+  }, [metricsOpen, repoKey, branch, metricsRefresh]);
 
   const changeBranch = async (nextBranch: string) => {
     if (!repoKey || nextBranch === branch) return;
@@ -592,15 +625,7 @@ export default function RepositoryPage() {
     setError(null);
     try {
       await syncRepository(repoKey);
-      frameCache.current.clear();fileCache.current.clear();
-      const repo = await getRepository(repoKey);
-      setRepository(repo as Repository);
-      await loadHistory(repoKey, repo.headSha);
-      const version = ++requestVersion.current;
-      setMetrics(null);
-      setDetails({});
-      detailCache.current.clear();
-      loadSummary(repoKey, branch, version);
+      await refreshRepository();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not synchronize repository.");
     } finally {
@@ -612,13 +637,14 @@ export default function RepositoryPage() {
     <main className="page extraction-page">
       <section className="extraction-card">
         <StableHeader
-          repository={repository}
+          repository={headerRepository}
           branches={branches}
           branch={branch}
           switchingBranch={switchingBranch}
           onBranchChange={changeBranch}
           metrics={metrics}
           syncing={syncing}
+          liveState={liveState}
           onSync={sync}
           metricsOpen={metricsOpen}
           aiControl={repoKey && repository && historyHeadSha ? <AiExplanation repoKey={repoKey} sha={historyHeadSha} type="REPOSITORY" label="Explain repo" panelTarget={aiPanelTarget} /> : undefined}
@@ -629,6 +655,7 @@ export default function RepositoryPage() {
         />
 
         {error && <ErrorMessage message={error} />}
+        {liveError && <ErrorMessage message={`Live update: ${liveError}`} />}
         {!repository && !error && <p>Loading repository...</p>}
 
         {repository && (
