@@ -46,7 +46,7 @@ class AiCodeSearchTest {
         final JdbcTemplate jdbc = mock(JdbcTemplate.class);
         final ObjectMapper mapper = new ObjectMapper();
         final UUID key = UUID.randomUUID();
-        final AiCodeSearch service = new AiCodeSearch(retrieval, admission, provider, jdbc, mapper);
+        final AiCodeSearch service = new AiCodeSearch(retrieval, admission, provider, jdbc, mapper, new AiConsentService(mock(com.timelapse.backend.repository.RepositoryJpaRepository.class), jdbc, provider));
 
         Fixture() throws Exception {
             when(repo.getId()).thenReturn(1L);
@@ -150,5 +150,18 @@ class AiCodeSearchTest {
         var request = mapper.readValue("{\"sha\":\"" + SHA + "\",\"query\":\"access\"}", com.timelapse.backend.controller.AiCodeSearchController.Request.class);
         assertNull(request.retryIndex());
         assertNull(request.action());
+    }
+    @Test
+    void privateSearchRequiresConsentButLocalIndexProgressDoesNotCallAi() throws Exception {
+        var f = new Fixture();
+        when(f.repo.getVisibility()).thenReturn(RepositoryVisibility.PRIVATE);
+        f.results(false, source("Access.ts"));
+        f.run("SEARCH");
+        verifyNoInteractions(f.admission);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> f.run("JUDGE"));
+        verifyNoInteractions(f.admission);
+        when(f.jdbc.queryForObject(contains("ai_repository_consent"), eq(Boolean.class), eq(1L), eq("test"), eq(AiConsentService.NOTICE_VERSION))).thenReturn(true);
+        f.run("JUDGE");
+        verify(f.admission).generate(anyLong(), anyString(), anyString(), eq(600), anyMap());
     }
 }
