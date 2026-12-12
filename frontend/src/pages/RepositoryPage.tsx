@@ -18,6 +18,7 @@ import CommitSummary from "../components/CommitSummary";
 import AiFileMenu from "../components/ai/AiFileMenu";
 import AiRange from "../components/ai/AiRange";
 import AiExplanation from "../components/ai/AiExplanation";
+import { AiConsentControl } from "../components/ai/AiConsentProvider";
 import { FilterCheck } from "../components/filters/FilterInput";
 import AiCategories from "../components/ai/AiCategories";
 import type { Classification } from "../api/explicitAi";
@@ -654,6 +655,7 @@ export default function RepositoryPage() {
           }}
         />
 
+        {repository && <AiConsentControl />}
         {error && <ErrorMessage message={error} />}
         {liveError && <ErrorMessage message={`Live update: ${liveError}`} />}
         {!repository && !error && <p>Loading repository...</p>}
