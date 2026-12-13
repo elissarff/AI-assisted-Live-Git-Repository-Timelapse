@@ -113,6 +113,9 @@ public class GeminiLlmProvider implements LlmProvider {
         if (response.statusCode() == 429) {
             throw quotaFailure(response.body(), response.headers().firstValue("Retry-After").orElse(""));
         }
+        if (java.util.Set.of(500, 502, 503, 504).contains(response.statusCode())) {
+            throw new GeminiUnavailableException(response.statusCode());
+        }
         if (response.statusCode() / 100 != 2) {
             String detail = "";
             try {

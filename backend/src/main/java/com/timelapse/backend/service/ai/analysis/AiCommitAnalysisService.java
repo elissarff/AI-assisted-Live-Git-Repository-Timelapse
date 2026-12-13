@@ -21,16 +21,18 @@ public class AiCommitAnalysisService {
     private final LlmProvider provider;
     private final ObjectMapper mapper;
     private final ExplicitAiService explicit;
+    private final AiConsentService consent;
     private static final String PROMPT = "commit-v1";
     private static final String SCHEMA = "1";
 
     public AiCommitAnalysisService(JdbcTemplate jdbc, RepositoryJpaRepository repositories,
-            LlmProvider provider, ObjectMapper mapper, ExplicitAiService explicit) {
+            LlmProvider provider, ObjectMapper mapper, ExplicitAiService explicit, AiConsentService consent) {
         this.jdbc = jdbc;
         this.repositories = repositories;
         this.provider = provider;
         this.mapper = mapper;
         this.explicit = explicit;
+        this.consent = consent;
     }
 
     private RepositoryEntity repo(String key) {
@@ -52,6 +54,7 @@ public class AiCommitAnalysisService {
 
     public Map<String, Object> status(String repoKey, String sha) {
         var r = repo(repoKey);
+        consent.requireAllowed(r);
         if (sha == null || !sha.matches("[a-fA-F0-9]{40}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid SHA");
         }

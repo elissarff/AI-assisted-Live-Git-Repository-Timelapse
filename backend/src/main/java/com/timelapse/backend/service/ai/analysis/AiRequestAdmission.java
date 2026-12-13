@@ -39,6 +39,7 @@ public class AiRequestAdmission {
     private final ObjectMapper mapper;
     private final LlmProvider provider;
     private final AiRequestIdentity identity;
+    private final AiConsentService consent;
     private final AiRequestLimits limits;
     private final int dailyLimit;
     private final AiModelPool modelPool;
@@ -53,7 +54,7 @@ public class AiRequestAdmission {
     private final Map<String, UUID> owned = new ConcurrentHashMap<>();
 
     public AiRequestAdmission(JdbcTemplate jdbc, PlatformTransactionManager manager, ObjectMapper mapper,
-            LlmProvider provider, AiRequestIdentity identity, AiRequestLimits limits, AiModelPool modelPool,
+            LlmProvider provider, AiRequestIdentity identity, AiRequestLimits limits, AiModelPool modelPool, AiConsentService consent,
             @Value("${app.ai.max-daily-requests:480}") int dailyLimit) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(manager);
@@ -61,6 +62,7 @@ public class AiRequestAdmission {
         this.mapper = mapper;
         this.provider = provider;
         this.identity = identity;
+        this.consent = consent;
         this.limits = limits;
         this.dailyLimit = dailyLimit;
         this.modelPool = modelPool;
@@ -76,6 +78,7 @@ public class AiRequestAdmission {
 
     public Map<String, Object> execute(long repo, String target, String kind,
             Callable<Map<String, Object>> work) throws Exception {
+        consent.requireAllowed(repo);
         String key = AiRequestIdentity.digest(repo + ":" + provider.provider() + ":" + provider.model() + ":" + target);
         var future = new CompletableFuture<Map<String, Object>>();
         var existing = localRequests.putIfAbsent(key, future);
@@ -159,9 +162,14 @@ public class AiRequestAdmission {
                 if (remaining <= 0) {
                     throw new java.net.http.HttpTimeoutException("AI generation deadline reached");
                 }
+                consent.requireAllowed(repo);
                 var result = provider.analyzeModelWithin(reservation.model(), instructions, evidence, maxOutputTokens,
                         responseSchema, Duration.ofNanos(remaining));
                 return new AiGenerationResult(result, reservation.model());
+            } catch (GeminiUnavailableException unavailable) {
+                providerFailed(reservation.model(), unavailable);
+                // One attempt per model, with a shared deadline and the same consent/quota checks.
+                if (attempt + 1 == candidates.size()) throw new IllegalStateException(BUSY);
             } catch (GeminiQuotaException quota) {
                 providerFailed(reservation.model(), quota);
                 // Try each route at most once. Local checks skip all known exhausted models.
@@ -261,7 +269,7 @@ public class AiRequestAdmission {
         String message = ex.getMessage() == null ? "" : ex.getMessage();
         if (ex instanceof GeminiQuotaException quota && quota.daily()) {
             jdbc.update("INSERT INTO ai_provider_cooldowns(provider,model,until_at,reason) VALUES (?,?,(date_trunc('day',now() AT TIME ZONE 'America/Los_Angeles')+interval '1 day') AT TIME ZONE 'America/Los_Angeles','DAILY') ON CONFLICT(provider,model) DO UPDATE SET until_at=greatest(ai_provider_cooldowns.until_at,excluded.until_at),reason='DAILY'", provider.provider(), selectedModel);
-        } else if (ex instanceof GeminiQuotaException || message.contains("429") || message.contains("503")) {
+        } else if (ex instanceof GeminiQuotaException || ex instanceof GeminiUnavailableException || message.contains("429") || message.contains("503")) {
             long delay = ex instanceof GeminiQuotaException quota ? quota.retryAfterMillis() : 60000;
             jdbc.update("INSERT INTO ai_provider_cooldowns(provider,model,until_at,reason) VALUES (?,?,now()+(? * interval '1 millisecond'),'TEMPORARY') ON CONFLICT(provider,model) DO UPDATE SET reason=CASE WHEN ai_provider_cooldowns.reason='DAILY' AND ai_provider_cooldowns.until_at>excluded.until_at THEN 'DAILY' ELSE 'TEMPORARY' END,until_at=greatest(ai_provider_cooldowns.until_at,excluded.until_at)",
                     provider.provider(), selectedModel, delay);
@@ -355,7 +363,7 @@ public class AiRequestAdmission {
             return GeminiLlmProvider.INVALID_RESPONSE;
         }
         String message = ex.getMessage() == null ? "AI unavailable. Try again later." : ex.getMessage();
-        if (message.contains("503")) {
+        if (ex instanceof GeminiUnavailableException || message.contains("503")) {
             return BUSY;
         }
         if (message.contains("429")) {

@@ -33,6 +33,24 @@ class ResourceLimitsTest {
         assertFalse(new GitTransferBudget(directory, 100, 0, 30).isCancelled());
     }
 
+    @Test void reportsSpecificCancellationCauses() throws Exception {
+        Files.write(directory.resolve("pack"), new byte[20]);
+        var oversized = assertThrows(ResponseStatusException.class,
+                () -> new GitTransferBudget(directory, 10, 0, 30).checkAfterTransfer());
+        assertEquals(413, oversized.getStatusCode().value());
+        assertTrue(oversized.getReason().contains("initial import size"));
+        var disk = assertThrows(ResponseStatusException.class,
+                () -> GitTransferBudget.forFetch(directory, Long.MAX_VALUE, 30).checkAfterTransfer());
+        assertEquals(507, disk.getStatusCode().value());
+        var timeout = assertThrows(ResponseStatusException.class,
+                () -> GitTransferBudget.forFetch(directory, 0, 0).checkAfterTransfer());
+        assertEquals(504, timeout.getStatusCode().value());
+        var filesystem = assertThrows(ResponseStatusException.class,
+                () -> GitTransferBudget.forFetch(directory.resolve("missing/repo"), 0, 30).checkAfterTransfer());
+        assertEquals(500, filesystem.getStatusCode().value());
+        assertNotNull(filesystem.getCause());
+    }
+
     @Test void neverSendsAppCredentialsToAnotherHost() {
         var limits = new RepositoryLimits(new ObjectMapper(), 1, 1024, 2);
         assertThrows(IllegalArgumentException.class,

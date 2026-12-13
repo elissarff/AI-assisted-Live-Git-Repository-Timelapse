@@ -25,12 +25,13 @@ public class ExplicitAiService {
     private final LlmProvider provider;
     private final ObjectMapper mapper;
     private final AiRequestAdmission admission;
+    private final AiConsentService consent;
     private final int fileMaxBytes;
     private final AiFileHistory fileHistory;
     private final AiRepositoryContext repositoryContext;
 
     public ExplicitAiService(JdbcTemplate jdbc, RepositoryJpaRepository repositories, GitMiningService git,
-            LlmProvider provider, ObjectMapper mapper, AiRequestAdmission admission, AiFileHistory fileHistory, AiRepositoryContext repositoryContext,
+            LlmProvider provider, ObjectMapper mapper, AiRequestAdmission admission, AiFileHistory fileHistory, AiRepositoryContext repositoryContext, AiConsentService consent,
             @Value("${app.ai.context.file-max-bytes:48000}") int fileMaxBytes) {
         this.jdbc = jdbc;
         this.repositories = repositories;
@@ -38,6 +39,7 @@ public class ExplicitAiService {
         this.provider = provider;
         this.mapper = mapper;
         this.admission = admission;
+        this.consent = consent;
         this.fileHistory = fileHistory;
         this.repositoryContext = repositoryContext;
         if (fileMaxBytes <= 0) throw new IllegalArgumentException("AI file read limit must be positive");
@@ -46,9 +48,7 @@ public class ExplicitAiService {
 
     private RepositoryEntity repo(UUID key) {
         var r = repositories.findByRepoKey(key).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repository not found"));
-        if (r.getVisibility() == null || !"PUBLIC".equals(r.getVisibility().name())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AI is available for public repositories only");
-        }
+        consent.requireAllowed(r);
         return r;
     }
 

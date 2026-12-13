@@ -1,0 +1,12 @@
+.ai-consent-control { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 18px; margin: 14px 0; border: 1px solid var(--gl-border); border-radius: var(--gl-radius); background: var(--gl-panel); color: var(--gl-ink); font-family: var(--gl-font-body); }
+.ai-consent-control strong { font-size: 13px; font-weight: 600; }
+.ai-consent-control p { font-size: 12px; margin: 4px 0 0; color: var(--gl-muted); line-height: 1.6; }
+.ai-consent-disclosure p { margin: 16px 0; font-size: 14px; line-height: 1.7; }
+.ai-consent-disclosure a { color: var(--gl-blue); text-underline-offset: 3px; }
+.ai-consent-ack { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.6; }
+.ai-consent-ack input { margin-top: 5px; flex-shrink: 0; accent-color: var(--gl-blue); }
+.ai-consent-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+
+.ai-consent-control--compact { display: inline-flex; flex-wrap: wrap; padding: 0; margin: 0; border: 0; background: transparent; gap: 6px; }
+.ai-consent-control--compact strong { color: var(--gl-muted); font-size: 12px; font-weight: 400; }
+.ai-consent-control--compact .shared-button { min-height: 32px; padding: 5px 8px; font-size: 12px; background: var(--gl-accent-surface); }

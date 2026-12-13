@@ -1,0 +1,15 @@
+.feature-rail { border-bottom: 1px solid #d5e2f3; background: var(--gl-accent-surface); padding-block: 14px 16px; }
+.feature-rail__title { margin: 0 0 12px; color: var(--gl-muted); font-size: 14px; font-weight: 500; }
+.feature-rail__notes { margin-top: 20px; }
+.feature-rail__viewport { overflow: visible; }
+.feature-rail__viewport:focus-visible { outline: 2px solid var(--gl-blue); outline-offset: 4px; }
+.feature-rail__list { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px; list-style: none; margin: 0; padding: 0; }
+.feature-rail__list li { min-width: 0; }
+.feature-rail__list h3 { margin: 0 0 5px; color: var(--gl-ink); font-size: 16px; font-weight: 600; letter-spacing: -.2px; }
+.feature-rail__list p { margin: 0; color: var(--gl-muted); font-size: 15px; line-height: 1.5; }
+@media (max-width: 1050px) {
+  .feature-rail__viewport { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--gl-border) transparent; padding-bottom: 8px; }
+  .feature-rail__list { display: flex; gap: 20px; width: max-content; }
+  .feature-rail__list li { width: 200px; flex: 0 0 200px; padding-right: 16px; border-right: 1px solid var(--gl-border); }
+  .feature-rail__list li:last-child { border: 0; }
+}

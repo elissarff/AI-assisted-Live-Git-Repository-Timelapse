@@ -1,0 +1,10 @@
+.metrics-page .site-header__inner { max-width: none; min-height: 58px; padding-inline: 24px; }
+.metrics-page__back { margin-left: auto; color: var(--gl-muted); text-decoration: none; font-size: 14px; }
+.metrics-page__back:hover { color: var(--gl-blue); text-decoration: underline; }
+.metrics-page__main { width: 100%; padding: 24px; }
+.metrics-page__identity { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 20px; }
+.metrics-page__identity h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.metrics-page__identity > span { font-size: 13px; color: var(--gl-muted); }
+.metrics-page .metrics-explorer { border: 0; padding: 0; background: var(--gl-surface); }
+.repository-metrics-link { text-decoration: none; }
+@media (max-width: 700px) { .metrics-page__main { padding: 16px; } }

@@ -4,9 +4,11 @@ import { ApiError } from "../../api/api";
 import { searchCode, type CodeSearchHit, type CodeSearchResult, type CodeSearchRange } from "../../api/codeSearch";
 import { relevanceColor, relevanceLabel, validRelevance } from "../../api/searchHighlights";
 import "./AiCodeSearch.scss";
+import { useAiConsent } from "./AiConsentProvider";
 
 type Props = {repoKey: string; sha: string; head: string; commits: Commit[]; onStart: () => void; onResults: (result: CodeSearchResult | null) => void; onNavigate: (hit: CodeSearchHit) => void};
 export default function AiCodeSearch({repoKey, sha, head, commits, onResults, onNavigate, onStart}: Props) {
+  const { allowed, reason } = useAiConsent();
   const [scope, setScope] = useState<"COMMIT" | "HISTORY">("COMMIT");
   const [rangeType, setRangeType] = useState("dates");
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
@@ -34,10 +36,10 @@ export default function AiCodeSearch({repoKey, sha, head, commits, onResults, on
   const clear = () => { ++version.current; setBusy(false); setError(""); setResult(null); setActiveHit(-1); pending.current = null; opened.current = false; selectedHit.current = ""; onResults(null); };
   // A history result survives its own revision jumps. A snapshot request never follows a moving target.
   const snapshotIdentity = scope === "COMMIT" ? sha : "history";
-  useEffect(() => { clear(); }, [snapshotIdentity]);
+  useEffect(() => { clear(); }, [snapshotIdentity, allowed]);
   const complete = scope === "COMMIT" || (rangeType === "dates" ? !!from && !!to && from <= to : !!fromSha && !!toSha);
   const run = async (retryIndex = false) => {
-    if (!query.trim() || busy || !complete) return;
+    if (!allowed || !query.trim() || busy || !complete) return;
     onStart();
     const current = ++version.current;
     const range: CodeSearchRange | undefined = scope === "HISTORY" ? {scope: "HISTORY", head, ...(rangeType === "dates" ? {from, to} : {fromSha, toSha})} : undefined;
@@ -56,7 +58,7 @@ export default function AiCodeSearch({repoKey, sha, head, commits, onResults, on
     } finally { if (version.current === current) setBusy(false); }
   };
   useEffect(() => {
-    if (!result?.indexing || result.method === "AI_REVIEWED" || result.aiError || busy || !pending.current) return;
+    if (!allowed || !result?.indexing || result.method === "AI_REVIEWED" || result.aiError || busy || !pending.current) return;
     const current = version.current;
     const timer = window.setTimeout(() => {
       const request = pending.current;
@@ -74,7 +76,7 @@ export default function AiCodeSearch({repoKey, sha, head, commits, onResults, on
       }).catch(() => { if (current === version.current) setError("Could not refresh index progress. Run search again to retry."); });
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [result, busy, repoKey]);
+  }, [result, busy, repoKey, allowed]);
   return <section className="ai-code-search" aria-label="AI code search" aria-busy={busy}>
     <div className="ai-search-title"><strong>✦ Find the code behind an idea</strong><span>{scope === "COMMIT" ? `Current revision · ${sha.slice(0,8)}` : `Evolution through branch head · ${head.slice(0,8)}`}</span></div>
     <div className="ai-search-scope" role="group" aria-label="Search scope">
@@ -92,7 +94,7 @@ export default function AiCodeSearch({repoKey, sha, head, commits, onResults, on
       </>}
       <p>Search changes along this branch’s main history, including both endpoints. Choose an earlier start and a later end.</p>
     </div>}
-    <form onSubmit={event => { event.preventDefault(); void run(); }}><input aria-label="Describe the code to find" placeholder="e.g. Where do we stop someone from accessing another user’s data?" maxLength={600} value={query} onChange={event => setQuery(event.target.value)}/><button type="submit" disabled={busy || !query.trim() || !complete}>{busy ? "Reviewing…" : "Find code"}</button>{(busy || result || error) && <button type="button" className="ai-search-clear" onClick={clear}>Clear</button>}</form>
+    <form onSubmit={event => { event.preventDefault(); void run(); }}><input aria-label="Describe the code to find" placeholder="e.g. Where do we stop someone from accessing another user’s data?" maxLength={600} value={query} onChange={event => setQuery(event.target.value)}/><button type="submit" disabled={!allowed || busy || !query.trim() || !complete} title={!allowed ? reason : undefined}>{busy ? "Reviewing…" : "Find code"}</button>{(busy || result || error) && <button type="button" className="ai-search-clear" onClick={clear}>Clear</button>}</form>
     {!result && !busy && !error && <p>Describe a behavior, feature, or concept. AI interprets your question, finds related code, and highlights the ranges that matter most.</p>}
     {busy && <p role="status">{scope === "HISTORY" ? "Retrieving and reviewing history code…" : "Retrieving and reviewing code…"}</p>}
     {error && <p role="alert">{error} <button type="button" onClick={() => void run()}>Retry</button></p>}

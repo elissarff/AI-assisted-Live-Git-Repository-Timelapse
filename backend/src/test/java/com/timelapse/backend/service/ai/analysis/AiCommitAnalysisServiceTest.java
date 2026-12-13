@@ -18,7 +18,7 @@ class AiCommitAnalysisServiceTest {
         var explicit = mock(ExplicitAiService.class);
         var provider = mock(LlmProvider.class);
         var service = new AiCommitAnalysisService(mock(JdbcTemplate.class), mock(RepositoryJpaRepository.class),
-                provider, new ObjectMapper(), explicit);
+                provider, new ObjectMapper(), explicit, mock(AiConsentService.class));
         UUID key = UUID.randomUUID();
         String sha = "a".repeat(40);
         var expected = Map.<String, Object>of("status", "COMPLETED", "analysis", Map.of("summary", "Saved"));
@@ -42,7 +42,7 @@ class AiCommitAnalysisServiceTest {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(java.util.List.of(
                 Map.of("status", "COMPLETED", "result", "{\"summary\":\"Saved\"}")));
         var explicit = mock(ExplicitAiService.class);
-        var service = new AiCommitAnalysisService(jdbc, repositories, provider, new ObjectMapper(), explicit);
+        var service = new AiCommitAnalysisService(jdbc, repositories, provider, new ObjectMapper(), explicit, mock(AiConsentService.class));
         assertEquals("COMPLETED", service.status(key.toString(), sha).get("status"));
         assertThrows(ResponseStatusException.class, () -> service.status(key.toString(), "bad"));
         verifyNoInteractions(explicit);

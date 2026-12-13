@@ -31,6 +31,7 @@ class AiRequestAdmissionTest {
     String schema;
     AiRequestLimits limits;
     LlmProvider provider;
+    AiConsentService consent;
     ThreadLocal<String> actor = ThreadLocal.withInitial(() -> "alice");
     AiRequestIdentity identity;
     List<AiRequestAdmission> instances = new ArrayList<>();
@@ -60,6 +61,7 @@ class AiRequestAdmissionTest {
         when(provider.model()).thenReturn("test");
         when(provider.analyzeModelWithin(anyString(), anyString(), anyString(), anyInt(), any(), any()))
                 .thenAnswer(i -> provider.analyzeModel(i.getArgument(0), i.getArgument(1), i.getArgument(2), i.getArgument(3), i.getArgument(4)));
+        consent = mock(AiConsentService.class);
         identity = mock(AiRequestIdentity.class);
         when(identity.current()).thenAnswer(i -> actor.get());
     }
@@ -67,7 +69,7 @@ class AiRequestAdmissionTest {
     AiRequestAdmission instance(int daily) { return instance(daily, ""); }
 
     AiRequestAdmission instance(int daily, String fallbackSpec) {
-        var admission = new AiRequestAdmission(jdbc, new DataSourceTransactionManager(pool), new ObjectMapper(), provider, identity, limits, new AiModelPool(fallbackSpec), daily);
+        var admission = new AiRequestAdmission(jdbc, new DataSourceTransactionManager(pool), new ObjectMapper(), provider, identity, limits, new AiModelPool(fallbackSpec), consent, daily);
         instances.add(admission);
         return admission;
     }
@@ -424,7 +426,8 @@ class AiRequestAdmissionTest {
         var fresh = org.flywaydb.core.Flyway.configure().dataSource(pool).schemas(schema).load();
         fresh.migrate();
         fresh.validate();
-        assertEquals("14", fresh.info().current().getVersion().toString());
+        assertEquals("17", fresh.info().current().getVersion().toString());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ai_repository_consent", Integer.class));
     }
 
     @Test
@@ -454,5 +457,53 @@ class AiRequestAdmissionTest {
             assertTrue(jdbc.queryForObject("SELECT expires_at>now()+interval '2 minutes' FROM ai_request_leases WHERE request_key=?", Boolean.class, key));
             return Map.of();
         });
+    }
+    @Test
+    void busyPreferredModelFallsBackAndOtherInstancesRespectItsCooldown() throws Exception {
+        var first = instance(20, "backup:10:60000:10");
+        var second = instance(20, "backup:10:60000:10");
+        var json = new ObjectMapper().readTree("{}");
+        when(provider.analyzeModel(eq("test"), anyString(), anyString(), anyInt(), any()))
+                .thenThrow(new GeminiUnavailableException(503));
+        when(provider.analyzeModel(eq("backup"), anyString(), anyString(), anyInt(), any())).thenReturn(json);
+        assertEquals("backup", first.generate(1, "a", "b", 2400, AiResponseSchemas.EXPLANATION).model());
+        assertEquals("backup", second.generate(1, "a", "b", 2400, AiResponseSchemas.EXPLANATION).model());
+        verify(provider, times(1)).analyzeModel(eq("test"), anyString(), anyString(), anyInt(), any());
+        verify(provider, times(2)).analyzeModel(eq("backup"), anyString(), anyString(), anyInt(), any());
+        assertEquals("TEMPORARY", jdbc.queryForObject("SELECT reason FROM ai_provider_cooldowns WHERE model='test'", String.class));
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM ai_usage", Integer.class));
+    }
+
+    @Test
+    void allBusyModelsStopAfterOneAttemptEach() throws Exception {
+        var admission = instance(20, "backup:10:60000:10");
+        when(provider.analyzeModel(anyString(), anyString(), anyString(), anyInt(), any()))
+                .thenThrow(new GeminiUnavailableException(503));
+        assertEquals(AiRequestAdmission.BUSY, assertThrows(IllegalStateException.class,
+                () -> admission.generate(1, "a", "b", 2400, AiResponseSchemas.EXPLANATION)).getMessage());
+        verify(provider, times(1)).analyzeModel(eq("test"), anyString(), anyString(), anyInt(), any());
+        verify(provider, times(1)).analyzeModel(eq("backup"), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void authenticationFailuresDoNotTryAnotherModel() throws Exception {
+        var admission = instance(20, "backup:10:60000:10");
+        when(provider.analyzeModel(eq("test"), anyString(), anyString(), anyInt(), any()))
+                .thenThrow(new IllegalStateException("Gemini HTTP 403"));
+        assertThrows(IllegalStateException.class, () -> admission.generate(1, "a", "b", 2400, AiResponseSchemas.EXPLANATION));
+        verify(provider, never()).analyzeModel(eq("backup"), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    void revocationBetweenModelsPreventsTheFallbackFromSendingPrivateCode() throws Exception {
+        var admission = instance(20, "backup:10:60000:10");
+        when(provider.analyzeModel(eq("test"), anyString(), anyString(), anyInt(), any())).thenAnswer(i -> {
+            doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "AI disabled"))
+                    .when(consent).requireAllowed(1L);
+            throw new GeminiUnavailableException(503);
+        });
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> admission.generate(1, "a", "b", 2400, AiResponseSchemas.EXPLANATION));
+        verify(provider, never()).analyzeModel(eq("backup"), anyString(), anyString(), anyInt(), any());
     }
 }

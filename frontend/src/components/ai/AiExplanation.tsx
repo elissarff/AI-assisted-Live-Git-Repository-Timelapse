@@ -4,13 +4,15 @@ import { explain } from "../../api/explicitAi";
 import type { AiCommitStatus } from "../../api/aiAnalysis";
 import { ApiError } from "../../api/api";
 import "./ExplicitAi.scss";
+import { useAiConsent } from "./AiConsentProvider";
 import { createPortal } from "react-dom";
 type Props = { repoKey: string; sha: string; type: "COMMIT" | "FILE_SNAPSHOT" | "REPOSITORY" | "PERIOD" | "FILE_CHANGE" | "FILE_EVOLUTION"; fromSha?: string; toSha?: string; from?: string; to?: string; path?: string; label?: string; panelTarget?: HTMLElement | null; beforeRequest?: () => boolean; active?: boolean; onActiveChange?: (open: boolean) => void };
 export default function AiExplanation({ repoKey, sha, type, path, from, to, fromSha, toSha, label = "Explain", active, onActiveChange, panelTarget, beforeRequest }: Props) {
+  const { allowed, reason } = useAiConsent();
   const [state, setState] = useState<AiCommitStatus>();
   const [busy, setBusy] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
-  const open = active ?? localOpen;
+  const open = allowed && (active ?? localOpen);
   const setOpen = (value: boolean) => { setLocalOpen(value); onActiveChange?.(value); };
   const isFile = type.startsWith("FILE_");
   const version = useRef(0);
@@ -18,7 +20,7 @@ export default function AiExplanation({ repoKey, sha, type, path, from, to, from
   useEffect(() => {
     ++version.current; setState(undefined); setBusy(false); setLocalOpen(false);
     return () => { ++version.current; };
-  }, [repoKey, sha, type, path, from, to, fromSha, toSha]);
+  }, [repoKey, sha, type, path, from, to, fromSha, toSha, allowed]);
   useEffect(() => {
     if (!panelTarget) return;
     const close = () => setLocalOpen(false);
@@ -26,6 +28,7 @@ export default function AiExplanation({ repoKey, sha, type, path, from, to, from
     return () => window.removeEventListener("ai-close-explanations", close);
   }, [panelTarget]);
   const run = async () => {
+    if (!allowed) return;
     if (state?.analysis) { setOpen(!open); return; }
     const current = ++version.current;
     setBusy(true); setOpen(true);
@@ -62,7 +65,7 @@ export default function AiExplanation({ repoKey, sha, type, path, from, to, from
       </>}
     </section>;
   return <div className={`ai-explanation${open && !docked ? " is-open" : ""}`}>
-    <button type="button" className={`ai-action${isFile ? " ai-file-tab" : ""}${open ? " is-active" : ""}`} disabled={busy} onClick={() => { if (beforeRequest && !beforeRequest()) return; if (open) setOpen(false); else if (a) setOpen(true); else void run(); }} aria-expanded={open} aria-controls={panelId}>{busy ? "Explaining…" : isFile ? label : `✦ ${label}`}</button>
+    <button type="button" className={`ai-action${isFile ? " ai-file-tab" : ""}${open ? " is-active" : ""}`} disabled={busy || !allowed} title={!allowed ? reason : undefined} onClick={() => { if (beforeRequest && !beforeRequest()) return; if (open) setOpen(false); else if (a) setOpen(true); else void run(); }} aria-expanded={open} aria-controls={panelId}>{busy ? "Explaining…" : isFile ? label : `✦ ${label}`}</button>
     {open && (panelTarget ? createPortal(panel, panelTarget) : panel)}
   </div>;
 }

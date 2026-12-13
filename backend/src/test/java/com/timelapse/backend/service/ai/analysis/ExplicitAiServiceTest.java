@@ -259,6 +259,19 @@ class ExplicitAiServiceTest {
     }
 
     @Test
+    void privateExplanationWorksAfterConsentAndCachedResultsAreBlockedAfterRevocation() throws Exception {
+        var f = new Fixture(20);
+        when(f.repo.getVisibility()).thenReturn(RepositoryVisibility.PRIVATE);
+        org.mockito.Mockito.doReturn(true).when(f.jdbc).queryForObject(contains("ai_repository_consent"), eq(Boolean.class), any(), any(), any());
+        when(f.git.getFileContent(any(), eq(SHA), eq("App.java"), eq(48000))).thenReturn(new FileContentDto("App.java", SHA, 20, false, "class App {}"));
+        when(f.provider.analyze(anyString(), anyString())).thenReturn(f.mapper.readTree(VALID));
+        assertEquals("COMPLETED", f.service.explain(f.key, "FILE_SNAPSHOT", SHA, "App.java").get("status"));
+        org.mockito.Mockito.doReturn(false).when(f.jdbc).queryForObject(contains("ai_repository_consent"), eq(Boolean.class), any(), any(), any());
+        assertThrows(ResponseStatusException.class, () -> f.service.explain(f.key, "FILE_SNAPSHOT", SHA, "App.java"));
+        verify(f.provider, times(1)).analyze(anyString(), anyString());
+    }
+
+    @Test
     void privateRepositoriesAndUnsafePathsDoNotReachProvider() throws Exception {
         var f = new Fixture(20);
         assertEquals("FAILED", f.service.explain(f.key, "FILE_SNAPSHOT", SHA, "../secret").get("status"));
@@ -366,6 +379,7 @@ class ExplicitAiServiceTest {
         AtomicInteger usage = new AtomicInteger();
         Map<String, String> generatedModels = new java.util.concurrent.ConcurrentHashMap<>();
         ExplicitAiService service;
+        JdbcTemplate jdbc;
         AiRequestAdmission admission = mock(AiRequestAdmission.class);
 
         Fixture(int budget) throws Exception {
@@ -396,7 +410,7 @@ class ExplicitAiServiceTest {
             when(git.getRemoteBranchHead(any(), anyString())).thenReturn(SHA2);
             when(git.getAllCommits(any(), anyString())).thenReturn(List.of(new CommitDto(SHA, "First", "Author", Instant.EPOCH), new CommitDto(SHA2, "Second", "Author", Instant.EPOCH)));
             when(git.getCommitDetail(any(), anyString())).thenAnswer(i -> new CommitDetailDto(i.getArgument(1), "aaaaaaa", "Test", null, null, List.of(), 0, 0, 0, List.of()));
-            var jdbc = mock(JdbcTemplate.class, i -> {
+            jdbc = mock(JdbcTemplate.class, i -> {
                 if (i.getMethod().getName().equals("queryForObject")) {
                     return usage.get();
                 }
@@ -438,7 +452,7 @@ class ExplicitAiServiceTest {
                 usage.incrementAndGet();
                 return null;
             }).when(admission).reserve(anyLong(), anyString(), anyString());
-            service = new ExplicitAiService(jdbc, repositories, git, provider, mapper, admission, history, context, 48000);
+            service = new ExplicitAiService(jdbc, repositories, git, provider, mapper, admission, history, context, new AiConsentService(repositories, jdbc, provider), 48000);
         }
     }
 }

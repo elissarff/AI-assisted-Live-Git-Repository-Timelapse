@@ -117,4 +117,21 @@ class GeminiLlmProviderTest {
         assertEquals("primary", routed.model());
     }
 
+    @Test
+    void temporaryServerFailuresAreTypedForFallbackButClientFailuresAreNot() throws Exception {
+        var client = org.mockito.Mockito.mock(java.net.http.HttpClient.class);
+        @SuppressWarnings("unchecked")
+        var response = (java.net.http.HttpResponse<String>) org.mockito.Mockito.mock(java.net.http.HttpResponse.class);
+        org.mockito.Mockito.when(client.send(org.mockito.ArgumentMatchers.any(java.net.http.HttpRequest.class),
+                org.mockito.ArgumentMatchers.<java.net.http.HttpResponse.BodyHandler<String>>any())).thenReturn(response);
+        var service = new GeminiLlmProvider(mapper, "test-key", "test-model", client);
+        for (int status : List.of(500, 502, 503, 504)) {
+            org.mockito.Mockito.when(response.statusCode()).thenReturn(status);
+            assertThrows(GeminiUnavailableException.class, () -> service.analyze("instructions", "evidence"));
+        }
+        org.mockito.Mockito.when(response.statusCode()).thenReturn(403);
+        org.mockito.Mockito.when(response.body()).thenReturn("{}");
+        var error = assertThrows(IllegalStateException.class, () -> service.analyze("instructions", "evidence"));
+        assertFalse(error instanceof GeminiUnavailableException);
+    }
 }
