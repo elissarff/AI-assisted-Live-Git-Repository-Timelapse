@@ -4,13 +4,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.jgit.lib.ProgressMonitor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 /** Cancellation checks also bound fetches and repositories that grow after preflight. */
 public final class GitTransferBudget implements ProgressMonitor {
     private final Path directory;
     private final long maxBytes, minFreeBytes, deadline;
     private long nextCheck;
-    private boolean cancelled;
+    private ResponseStatusException failure;
+
+    /** Incremental fetches are bounded by disk reserve and time, not initial import size. */
+    public static GitTransferBudget forFetch(Path directory, long minFreeBytes, int seconds) {
+        return new GitTransferBudget(directory, 0, minFreeBytes, seconds);
+    }
 
     public GitTransferBudget(Path directory, long maxBytes, long minFreeBytes, int seconds) {
         this.directory = directory;
@@ -25,15 +32,16 @@ public final class GitTransferBudget implements ProgressMonitor {
     @Override public void endTask() { }
     @Override public void showDuration(boolean enabled) { }
     @Override public boolean isCancelled() {
-        if (cancelled) return true;
+        if (failure != null) return true;
         long now = System.nanoTime();
-        if (now >= deadline) return cancelled = true;
+        if (now >= deadline) return cancel(HttpStatus.GATEWAY_TIMEOUT, "Git transfer exceeded its configured time limit");
         if (now < nextCheck) return false;
         nextCheck = now + TimeUnit.MILLISECONDS.toNanos(500);
         try {
             Path existing = Files.exists(directory) ? directory : directory.getParent();
-            if (Files.getFileStore(existing).getUsableSpace() < minFreeBytes) return cancelled = true;
-            if (Files.exists(directory)) {
+            if (Files.getFileStore(existing).getUsableSpace() < minFreeBytes)
+                return cancel(HttpStatus.INSUFFICIENT_STORAGE, "Git transfer stopped: available disk space is below the configured reserve");
+            if (maxBytes > 0 && Files.exists(directory)) {
                 long[] total = {0};
                 Files.walkFileTree(directory, new java.nio.file.SimpleFileVisitor<Path>() {
                     @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attributes) {
@@ -46,16 +54,24 @@ public final class GitTransferBudget implements ProgressMonitor {
                         throw error;
                     }
                 });
-                if (total[0] > maxBytes) return cancelled = true;
+                if (total[0] > maxBytes)
+                    return cancel(HttpStatus.PAYLOAD_TOO_LARGE, "Repository exceeds the configured initial import size limit");
             }
-        } catch (java.io.IOException ex) { return cancelled = true; }
+        } catch (java.io.IOException ex) {
+            failure = new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Unable to check Git transfer filesystem limits", ex);
+            return true;
+        }
         return false;
+    }
+
+    private boolean cancel(HttpStatus status, String reason) {
+        failure = new ResponseStatusException(status, reason);
+        return true;
     }
 
     public void checkAfterTransfer() {
         nextCheck = 0;
-        if (isCancelled()) throw new org.springframework.web.server.ResponseStatusException(
-                org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE,
-                "Git transfer stopped: repository size, free disk space, or transfer time limit reached");
+        if (isCancelled()) throw failure;
     }
 }

@@ -51,6 +51,9 @@ public class GitRepositoryService {
         }
         try (Git ignored = command.call()) {
             budget.checkAfterTransfer();
+        } catch (org.eclipse.jgit.api.errors.GitAPIException ex) {
+            budget.checkAfterTransfer();
+            throw ex;
         }
     }
 
@@ -67,7 +70,8 @@ public class GitRepositoryService {
     }
 
     public void fetch(Path gitDirectory, CredentialsProvider credentials) throws Exception {
-        var budget = budget(gitDirectory);
+        var budget = com.timelapse.backend.service.security.GitTransferBudget.forFetch(
+                gitDirectory, minFreeBytes, transferSeconds);
         budget.checkAfterTransfer();
         try (Repository repository = openRepository(gitDirectory); Git git = new Git(repository)) {
             // Bare clones can have a fetch configuration that only updates their original
@@ -80,7 +84,12 @@ public class GitRepositoryService {
             if (credentials != null) {
                 command.setCredentialsProvider(credentials);
             }
-            command.call();
+            try {
+                command.call();
+            } catch (org.eclipse.jgit.api.errors.GitAPIException ex) {
+                budget.checkAfterTransfer();
+                throw ex;
+            }
             budget.checkAfterTransfer();
         }
     }
