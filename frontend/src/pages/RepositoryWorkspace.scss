@@ -1,0 +1,167 @@
+/* Shared home-page tokens; preserve the existing file/evolution components. */
+.extraction-page.repository-workspace {
+  padding: 0 24px 12px;
+  background: var(--gl-surface);
+  color: var(--gl-ink);
+  font-family: var(--gl-font-body);
+  line-height: 1.5;
+}
+.repository-workspace .extraction-card { gap: 12px; padding: 0; min-height: 0; }
+.repository-workspace .site-header { margin-inline: -24px; }
+.repository-workspace .site-header__inner { min-height: 58px; padding-inline: 24px; max-width: none; }
+.repository-workspace .card { border-radius: var(--gl-radius); padding: 16px; }
+.repository-workspace .viewport-heading h2 { font-size: 17px; font-weight: 600; }
+.repository-workspace .viewport-heading p { font-size: 13px; }
+.repository-workspace .ai-code-search-addon { font-size: 14px; }
+.repository-workspace .ai-code-search-addon > summary { width: fit-content; padding: 6px 0; color: var(--gl-blue); cursor: pointer; }
+.repository-workspace .repository-analysis-main { gap: 12px; }
+.repository-workspace .workspace-resizable .workspace-tree,
+.repository-workspace .workspace-resizable .workspace-diff {
+  height: var(--workspace-height, calc(100dvh - 290px));
+  padding-bottom: calc(var(--timeline-dock-height, 220px) + 36px);
+  border-color: var(--gl-border);
+  scroll-padding: 16px 0 calc(var(--timeline-dock-height, 220px) + 36px);
+}
+.repository-workspace .workspace-resize-handle { background: var(--gl-surface); }
+.repository-workspace .workspace-diff { position: relative; }
+.repository-workspace .metrics-details-anchor { scroll-margin-bottom: calc(var(--timeline-dock-height, 220px) + 24px); }
+
+/* The player overlays full-height panes; their inner padding keeps the last line reachable. */
+.repository-workspace .floating-timeline {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: 82%;
+  max-width: 1280px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+  border: 1px solid #b9cdec;
+  border-top: 2px solid var(--gl-blue);
+  border-radius: 9px;
+  background: #f8fbff;
+  box-shadow: 0 6px 28px #1d35551a;
+}
+.floating-timeline__context { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.floating-timeline__context > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.floating-timeline__context strong { font-size: 13px; font-weight: 600; max-width: 60ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.floating-timeline__context code { color: var(--gl-muted); font-size: 11px; }
+.repository-workspace .floating-timeline__details-button { flex-shrink: 0; border: 0; border-radius: 4px; padding: 4px 6px; background: transparent; color: var(--gl-blue); font: inherit; font-size: 12px; }
+.floating-timeline__details[hidden] { display: none; }
+.floating-timeline__details .commit-bottom-details { padding: 10px 0 0; margin-top: 10px; gap: 8px 14px; font-size: 12px; }
+.floating-timeline__details .commit-bottom-message { flex-basis: 100%; }
+.repository-workspace .floating-timeline .timelapse-player { padding: 0; background: transparent; }
+.repository-workspace .floating-timeline .timelapse-kicker { display: none; }
+.repository-workspace .floating-timeline .timelapse-now { gap: 10px; }
+.repository-workspace .floating-timeline .timelapse-now strong { font-size: 12px; font-weight: 500; color: var(--gl-muted); }
+.repository-workspace .floating-timeline .timelapse-header-actions { gap: 8px; }
+.repository-workspace .floating-timeline .timelapse-count { background: transparent; font-size: 12px; padding: 3px 0 3px 6px; }
+.repository-workspace .floating-timeline .timeline-primary-filters { gap: 6px; }
+.repository-workspace .floating-timeline .timeline-primary-filters .filter-search { width: 170px; font-size: 12px; min-height: 30px; }
+.repository-workspace .floating-timeline .timeline-range { margin: 14px 0 10px; height: 6px; background: var(--gl-border); }
+.repository-workspace .floating-timeline .timeline-track { margin-block: 14px 10px; }
+.repository-workspace .floating-timeline .timeline-track .timeline-range { margin: 0; }
+.repository-workspace .floating-timeline .timelapse-controls { gap: 10px; }
+.repository-workspace .floating-timeline .player-transport { gap: 5px; }
+.repository-workspace .floating-timeline .player-button { width: 28px; height: 28px; border-radius: 5px; box-shadow: none; font-size: 17px; }
+.repository-workspace .floating-timeline .player-button.play { width: 34px; height: 30px; font-size: 12px; background: var(--gl-blue); }
+.repository-workspace .floating-timeline .speed-controls { border-radius: 5px; background: var(--gl-accent-surface); padding: 2px; }
+.repository-workspace .floating-timeline .speed-button { border-radius: 4px; padding: 4px 8px; font-size: 12px; }
+.repository-workspace .floating-timeline .speed-button.active { background: var(--gl-blue); }
+.repository-workspace .floating-timeline .ai-action { font-size: 12px; padding: 4px 6px; }
+.repository-workspace .floating-timeline .ai-timeline-legend { margin: 2px 0 6px; }
+.repository-workspace .floating-timeline .refactoring-analysis-fill { background: #d99a25; }
+
+/* AI results and filters keep their existing contents, outside the player. */
+.repository-workspace .timeline-ai-dock,
+.repository-workspace .repository-filter-sidebar {
+  position: fixed;
+  z-index: 50;
+  top: 160px;
+  right: 24px;
+  bottom: calc(var(--timeline-dock-height, 220px) + 28px);
+  height: auto;
+  width: min(390px, calc(100vw - 48px));
+  max-height: calc(100dvh - var(--timeline-dock-height, 220px) - 180px);
+  min-height: 170px;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--gl-border);
+  border-radius: var(--gl-radius);
+  background: var(--gl-surface);
+  box-shadow: 0 8px 28px #1d35551a;
+}
+.repository-workspace .repository-filter-sidebar { z-index: 55; }
+.workspace-ai-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.workspace-ai-heading h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.repository-workspace .timeline-filter-panel { min-height: 0; }
+.repository-workspace .timeline-filter-panel-fields { gap: 16px; }
+
+@media (max-width: 1050px) {
+  .repository-workspace .floating-timeline .timelapse-now { flex-direction: column; align-items: stretch; gap: 6px; }
+  .repository-workspace .floating-timeline .timelapse-header-actions { flex-wrap: wrap; justify-content: flex-start; }
+  .repository-workspace .floating-timeline .timeline-primary-filters { flex: 1; }
+  .repository-workspace .floating-timeline .timeline-primary-filters .filter-search { width: clamp(100px, 25vw, 200px); }
+}
+@media (max-width: 700px) {
+  .extraction-page.repository-workspace { padding-inline: 14px; }
+  .repository-workspace .site-header { margin-inline: -14px; }
+  .repository-workspace .site-header__inner { padding-inline: 14px; }
+  .repository-workspace .floating-timeline { width: calc(100% - 24px); bottom: max(12px, env(safe-area-inset-bottom)); padding: 10px 12px; }
+  .floating-timeline__context { align-items: flex-start; gap: 6px; }
+  .floating-timeline__context strong { max-width: 30ch; }
+  .floating-timeline__context > div { flex: 1; }
+  .repository-workspace .floating-timeline .timelapse-header-actions { gap: 6px; }
+  .repository-workspace .floating-timeline .timeline-primary-filters { flex-basis: 100%; }
+  .repository-workspace .floating-timeline .timeline-primary-filters .filter-search { width: min(58vw, 220px); }
+  .repository-workspace .floating-timeline .speed-controls { margin: 0; }
+  .repository-workspace .floating-timeline .speed-button { padding-inline: 6px; }
+  .repository-workspace .timeline-ai-dock, .repository-workspace .repository-filter-sidebar { right: 12px; width: calc(100vw - 24px); top: 130px; }
+  
+}
+@media (pointer: coarse) {
+  .repository-workspace .floating-timeline .player-button { width: 36px; height: 36px; }
+}
+
+.repository-workspace .floating-timeline .timeline-track { background: var(--gl-border); height: 6px; border-radius: 6px; }
+.repository-workspace .floating-timeline .timeline-track::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--progress, 0%); border-radius: inherit; background: var(--gl-blue); }
+.repository-workspace .floating-timeline .timeline-track .timeline-range { background: transparent; }
+
+
+.repository-workspace .workspace-tree { background: var(--gl-surface); }
+.repository-workspace .viewport-heading h2 { color: var(--gl-blue); }
+.repository-workspace .floating-timeline__context code { padding: 2px 6px; background: #eaf1fc; border-radius: 4px; color: #45658d; }
+.repository-workspace .floating-timeline .timelapse-count { color: var(--gl-blue); font-weight: 600; }
+.repository-workspace .ai-code-search-addon { margin: 0; }
+.repository-workspace .ai-code-search-addon > summary { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 36px; padding: 6px 12px; border: 1px solid #d4e2f7; border-radius: var(--gl-radius); background: var(--gl-accent-surface); font-size: 13px; font-weight: 600; list-style: none; }
+.repository-workspace .ai-code-search-addon > summary::-webkit-details-marker { display: none; }
+.repository-workspace .ai-code-search-addon > summary::after { content: "+"; margin-left: auto; font-size: 18px; font-weight: 400; }
+.repository-workspace .ai-code-search-addon[open] > summary::after { content: "−"; }
+.workspace-search-hint { color: var(--gl-muted); font-size: 12px; font-weight: 400; }
+.repository-workspace .workspace-search-panel { position: fixed; top: 120px; right: 24px; z-index: 56; width: min(680px, calc(100vw - 48px)); max-height: max(160px, calc(100dvh - var(--timeline-dock-height, 220px) - 150px)); overflow: auto; padding: 14px; border: 1px solid #bacdec; border-radius: var(--gl-radius); background: white; box-shadow: 0 8px 30px #1d355524; }
+.workspace-search-panel__heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--gl-blue); font-size: 13px; }
+.workspace-search-panel__heading button { padding: 3px 7px; border: 0; background: transparent; color: var(--gl-muted); font-size: 20px; }
+.repository-workspace .ai-code-search { padding: 0; margin: 10px 0 0; border: 0; }
+.repository-workspace .ai-search-title { margin-bottom: 8px; }
+.repository-workspace .ai-search-title strong { font-size: 13px; }
+.repository-workspace .ai-code-search .ai-search-scope { margin-bottom: 8px; gap: 4px; }
+.repository-workspace .ai-code-search .ai-search-scope button { padding: 5px 9px; font-size: 12px; }
+.repository-workspace .ai-code-search .ai-search-scope button[aria-pressed="true"] { color: var(--gl-blue); background: #eaf1fc; border-color: #bacdec; }
+.repository-workspace .ai-code-search input { min-width: 0; padding: 9px 10px; font-size: 13px; border-radius: var(--gl-radius); }
+.repository-workspace .ai-code-search form > input { flex-basis: 240px; }
+.repository-workspace .ai-code-search form > button[type="submit"] { background: var(--gl-blue); border-color: var(--gl-blue); }
+.repository-workspace .ai-code-search p { margin-block: 7px; }
+.repository-workspace .ai-relevance-legend > span:first-child { background: #d9c8f5; border-left: 30px solid #f1eafa; border-right: 30px solid #af8be3; }
+@media (max-width: 700px) {
+  .repository-workspace .workspace-search-panel { right: 12px; width: calc(100vw - 24px); top: 100px; }
+  .workspace-search-hint { display: none; }
+}
+
+.repository-tools-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 6px 10px; min-width: 0; border: 1px solid #d4e2f7; border-radius: var(--gl-radius); background: var(--gl-accent-surface); }
+.repository-tools-row > .shared-stats { flex: 1 1 auto; }
+.repository-workspace .repository-tools-row > .ai-code-search-addon { flex: 0 0 auto; margin-left: auto; }
+.repository-workspace .repository-tools-row .ai-code-search-addon > summary { width: auto; min-height: 30px; padding: 4px 9px; gap: 10px; background: white; font-size: 12px; }
+.repository-workspace .repository-tools-row .ai-code-search-addon > summary::after { font-size: 15px; }

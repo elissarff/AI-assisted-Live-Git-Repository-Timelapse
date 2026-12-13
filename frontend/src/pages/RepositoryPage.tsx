@@ -1,9 +1,9 @@
 import ErrorMessage from "../components/ErrorMessage";
 import "./RepositoryPage.scss";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { getRepository, syncRepository } from "../api/repositories";
-import { getBranches, getCommit, getCommits, getFile, getTree, getMetricSummary, getMetric, type MetricName, type MetricSummary } from "../api/commits";
+import { getBranches, getCommit, getCommits, getFile, getTree, type MetricSummary } from "../api/commits";
 import RepositoryTree from "../components/RepositoryTree";
 import FileDiff from "../components/FileDiff";
 import AiCodeSearch from "../components/ai/AiCodeSearch";
@@ -23,15 +23,19 @@ import { FilterCheck } from "../components/filters/FilterInput";
 import AiCategories from "../components/ai/AiCategories";
 import type { Classification } from "../api/explicitAi";
 import RepositoryHeader from "../components/RepositoryHeader";
+import { useViewportRemainder } from "../hooks/useViewportRemainder";
 import { useRepositoryLive } from "../hooks/useRepositoryLive";
 import { liveSelection } from "../api/repositoryLive";
 
-import MetricsExplorer from "../components/MetricsExplorer";
+import { invalidateRepositoryMetrics, loadMetricsSummary, rememberMetricsContext } from "../api/metricsData";
+import StatsStrip from "../components/shared/StatsStrip";
+import FloatingTimeline from "../components/FloatingTimeline";
+import "./RepositoryWorkspace.scss";
 
 import { getRefactoringJob, analyzeRefactoring, retryRefactoring, getRefactoringSettings, updateRefactoringSettings, getRefactoringCoverage, startRefactoringHistory, type RefactoringCoverage } from "../api/refactoring";
 import type { RefactoringJob } from "../types/refactoring";
 import type { Repository } from "../types/repository";
-import type { Commit, CommitDetail, FileChange, FileContent, RepositoryTree as Tree, RepositoryTreeNode, RepositoryMetrics } from "../types/git";
+import type { Commit, CommitDetail, FileChange, FileContent, RepositoryTree as Tree, RepositoryTreeNode } from "../types/git";
 
 const BASE_PLAY_INTERVAL_MS = 1200;
 class StaleLiveView extends Error {}
@@ -50,6 +54,7 @@ export default function RepositoryPage() {
     return () => observer.disconnect();
   }, [aiPanelTarget]);
   const { repoKey } = useParams();
+  const [routeQuery] = useSearchParams();
   // One repository-persisted preference controls both detection and visualization.
   const [aiCategories, setAiCategories] = useState<Record<string, Classification>>({});
   const [aiCategory, setAiCategory] = useState("");
@@ -121,33 +126,20 @@ export default function RepositoryPage() {
   const [syncing, setSyncing] = useState(false);
   const [repositoryReady, setRepositoryReady] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
-  const [metricsRefresh, setMetricsRefresh] = useState(0);
   const view = useRef({repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing});
   view.current = {repoKey, branch, selectedSha: commits[index]?.sha, head: commits.at(-1)?.sha, playing};
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<MetricSummary | null>(null);
-  const [details, setDetails] = useState<Partial<RepositoryMetrics>>({});
-  const [metricErrors, setMetricErrors] = useState<Partial<Record<MetricName, string>>>({});
   const requestVersion = useRef(0);
-  const detailCache = useRef(new Map<string, Partial<RepositoryMetrics>>());
-  const metricNames: MetricName[] = ["activityOverTime", "contributors", "files", "directories", "filesChangedTogether"];
-  const loadSummary = (id: string, selectedBranch: string, version: number) => {
-    getMetricSummary(id, selectedBranch || undefined).then(value => {
+  const loadSummary = (repo: Repository, selectedBranch: string, history: Commit[], version: number) => {
+    const context = rememberMetricsContext(repo, selectedBranch, history);
+    loadMetricsSummary(context).then(value => {
       if (requestVersion.current === version) setMetrics(value);
     }).catch(() => { if (requestVersion.current === version) setMetrics(null); });
   };
-  const [metricsOpen, setMetricsOpen] = useState(false);
-  const metricsSectionRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!metricsOpen) return;
-    const frame = requestAnimationFrame(() => {
-      metricsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [metricsOpen]);
 
   const workspaceRef = useRef<HTMLElement>(null);
+  useViewportRemainder(workspaceRef, !!repository);
   const dragStart = useRef<{x:number;width:number;total:number}|null>(null);
   const [treeWidth,setTreeWidth] = useState(25);
   const [treeHidden,setTreeHidden] = useState(false);
@@ -351,12 +343,13 @@ export default function RepositoryPage() {
     Promise.all([getRepository(repoKey), getBranches(repoKey)])
       .then(async ([repo, availableBranches]) => {
         if (!active || requestVersion.current !== version) return;
-        const initialBranch = availableBranches.includes(repo.branch) ? repo.branch : availableBranches[0] || "";
+        const requestedBranch = routeQuery.get("branch") || repo.branch;
+        const initialBranch = availableBranches.includes(requestedBranch) ? requestedBranch : availableBranches[0] || "";
         setBranches(availableBranches); setBranch(initialBranch); setRepository(repo);
-        setMetrics(null); setDetails({});
-        loadSummary(repoKey, initialBranch, version);
+        setMetrics(null);
         const history = await getCommits(repoKey, initialBranch || undefined);
         if (!active || requestVersion.current !== version) return;
+        loadSummary(repo, initialBranch, history, version);
         setCommits(history); setLoadedHistoryBranch(initialBranch);
         setIndex(history.length ? history.length - 1 : 0);
         setRepositoryReady(true);
@@ -387,9 +380,7 @@ export default function RepositoryPage() {
       if (activeBranch !== current.branch) {
         setPlaying(false); setSelectedPath(null); setDisplayedFileFrame(null);
       }
-      detailCache.current.clear(); setDetails({}); setMetricErrors({});
-      setMetricsRefresh(value => value + 1);
-      loadSummary(repoKey, activeBranch, version);
+      loadSummary(repo, activeBranch, history, version);
       setLiveError(null);
     } catch (err) {
       if (!(err instanceof StaleLiveView) && view.current.repoKey === repoKey) setLiveError(err instanceof Error ? err.message : "Live refresh failed; use Sync repository to retry.");
@@ -397,26 +388,6 @@ export default function RepositoryPage() {
     }
   }, [repoKey, repositoryReady]);
   const liveState = useRepositoryLive(repoKey, repositoryReady && repository?.id === repoKey, refreshRepository);
-
-  useEffect(() => {
-    if (!metricsOpen || !repoKey) return;
-    const version = requestVersion.current;
-    const cacheKey = `${repoKey}:${branch}`;
-    const cached = detailCache.current.get(cacheKey) ?? {};
-    setDetails(cached);
-    setMetricErrors({});
-    metricNames.forEach(name => {
-      if (cached[name] !== undefined) return;
-      getMetric(repoKey, name, branch || undefined).then(result => {
-        if (requestVersion.current !== version) return;
-        const next = { ...detailCache.current.get(cacheKey), [name]: result };
-        detailCache.current.set(cacheKey, next);
-        setDetails(previous => ({ ...previous, [name]: result }));
-      }).catch(err => {
-        if (requestVersion.current === version) setMetricErrors(previous => ({ ...previous, [name]: err instanceof Error ? err.message : "Could not load metric" }));
-      });
-    });
-  }, [metricsOpen, repoKey, branch, metricsRefresh]);
 
   const changeBranch = async (nextBranch: string) => {
     if (!repoKey || nextBranch === branch) return;
@@ -428,11 +399,9 @@ export default function RepositoryPage() {
       setBranch(nextBranch);
       setRefactoringCoverage(null);
       setMetrics(null);
-      setDetails({});
-      setMetricErrors({});
-      loadSummary(repoKey, nextBranch, version);
       const history = await getCommits(repoKey, nextBranch);
       if (requestVersion.current !== version) return;
+      if (repository) loadSummary(repository, nextBranch, history, version);
       setCommits(history);
       setLoadedHistoryBranch(nextBranch);
       setIndex(history.length ? history.length - 1 : 0);
@@ -626,6 +595,7 @@ export default function RepositoryPage() {
     setError(null);
     try {
       await syncRepository(repoKey);
+      invalidateRepositoryMetrics(repoKey);
       await refreshRepository();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not synchronize repository.");
@@ -635,7 +605,7 @@ export default function RepositoryPage() {
   };
 
   return (
-    <main className="page extraction-page">
+    <main className="page extraction-page repository-workspace">
       <section className="extraction-card">
         <StableHeader
           repository={headerRepository}
@@ -643,19 +613,13 @@ export default function RepositoryPage() {
           branch={branch}
           switchingBranch={switchingBranch}
           onBranchChange={changeBranch}
-          metrics={metrics}
           syncing={syncing}
           liveState={liveState}
           onSync={sync}
-          metricsOpen={metricsOpen}
+          privacyControl={repository ? <AiConsentControl compact /> : undefined}
           aiControl={repoKey && repository && historyHeadSha ? <AiExplanation repoKey={repoKey} sha={historyHeadSha} type="REPOSITORY" label="Explain repo" panelTarget={aiPanelTarget} /> : undefined}
-          onExploreMetrics={() => {
-            if (!metricsOpen) setMetricsOpen(true);
-            else metricsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
         />
 
-        {repository && <AiConsentControl />}
         {error && <ErrorMessage message={error} />}
         {liveError && <ErrorMessage message={`Live update: ${liveError}`} />}
         {!repository && !error && <p>Loading repository...</p>}
@@ -663,8 +627,13 @@ export default function RepositoryPage() {
         {repository && (
           <>
             <div className={`repository-analysis-layout${filterPanelOpen ? " filters-open" : ""}`}><div className="repository-analysis-main">
-            <section className="card timeline-explanation-layout">
-              <div className="timeline-explanation-main">
+            <FloatingTimeline commit={selected} details={(
+              <CommitSummary commit={selected} detail={detail?.sha === selected?.sha ? detail : null}
+                action={repoKey && selected ? <AiExplanation repoKey={repoKey} sha={selected.sha} type="COMMIT" label="Explain commit" panelTarget={aiPanelTarget} /> : undefined}
+                category={selected ? aiCategories[selected.sha]?.category : undefined}
+                flag={showRefactorings && selected && (coverageBySha.get(selected.sha)?.status === "FAILED" || refactoringError) ?
+                  <ErrorFlag message={refactoringError || "Refactoring analysis incomplete. Retry with more time."} busy={refactoringLoading || refactoringJob?.status === "PENDING" || refactoringJob?.status === "RUNNING"} onRetry={() => void runRefactoring(true)} /> : undefined} />
+            )}>
               <TimeLine
                 aiMarkers={aiMarkers}
                 onAiMarkerSelect={openAiEvolutionCommit}
@@ -701,20 +670,23 @@ export default function RepositoryPage() {
                 onPlayingChange={setPlaying}
                 onSpeedChange={setSpeed}
               />
+            </FloatingTimeline>
+            <aside className="timeline-ai-dock" aria-label="AI explanations" hidden={!aiDockOpen}>
+              <div className="workspace-ai-heading"><h2>AI explanations</h2><button type="button" className="ai-close" aria-label="Close AI explanations" onClick={() => window.dispatchEvent(new Event("ai-close-explanations"))}>×</button></div>
+              <div className="timeline-ai-results" ref={setAiPanelTarget} />
+            </aside>
 
-              <CommitSummary commit={selected} detail={detail?.sha === selected?.sha ? detail : null}
-                action={repoKey && selected ? <AiExplanation repoKey={repoKey} sha={selected.sha} type="COMMIT" label="Explain commit" panelTarget={aiPanelTarget} /> : undefined}
-                category={selected ? aiCategories[selected.sha]?.category : undefined}
-                flag={showRefactorings && selected && (coverageBySha.get(selected.sha)?.status === "FAILED" || refactoringError) ?
-                  <ErrorFlag message={refactoringError || "Refactoring analysis incomplete. Retry with more time."} busy={refactoringLoading || refactoringJob?.status === "PENDING" || refactoringJob?.status === "RUNNING"} onRetry={() => void runRefactoring(true)} /> : undefined} />
-              </div>
-              <aside className="timeline-ai-dock" aria-label="AI explanations" hidden={!aiDockOpen}><div className="timeline-ai-results" ref={setAiPanelTarget} /></aside>
-
-
-
-            </section>
-
-            {repoKey && selected && <details className="ai-code-search-addon"><summary>✦ AI code search</summary><AiCodeSearch key={`${repoKey}:${branch}:${historyHeadSha}`} repoKey={repoKey} sha={selected.sha} head={historyHeadSha ?? selected.sha} commits={commits} onStart={() => setPlaying(false)} onResults={value => { setSearchResult(value); if (!value) { setOnlyAiMatches(false); setFocus(previous => previous?.source === "search" ? null : previous); } }} onNavigate={navigateSearch}/></details> }
+            <div className="repository-tools-row">
+              <StatsStrip compact inline title="Repository metrics" action={<Link className="repository-metrics-link" to={`/repositories/${encodeURIComponent(repoKey!)}/metrics?${new URLSearchParams({ branch })}`}>Explore metrics <span aria-hidden="true">↗</span></Link>} items={[
+                { label: "Commits", value: metrics ? metrics.totalCommits.toLocaleString() : "—" },
+                { label: "Contributors", value: metrics ? metrics.contributorCount.toLocaleString() : "—" },
+                { label: "Repository age", value: metrics ? `${metrics.repositoryAgeDays.toLocaleString()}d` : "—" },
+                { label: "Code churn", value: metrics ? metrics.codeChurn.toLocaleString() : "—" },
+                { label: "Lines added", value: metrics ? `+${metrics.totalAdditions.toLocaleString()}` : "—", tone: "green" },
+                { label: "Lines removed", value: metrics ? `−${metrics.totalDeletions.toLocaleString()}` : "—", tone: "red" },
+              ]} />
+            {repoKey && selected && <details className="ai-code-search-addon"><summary><span>✦ AI code search</span></summary><div className="workspace-search-panel"><div className="workspace-search-panel__heading"><strong>AI code search</strong><button type="button" aria-label="Close AI code search" onClick={event => { const panel = event.currentTarget.closest("details"); if (panel) { panel.open = false; panel.querySelector("summary")?.focus(); } }}>×</button></div><AiCodeSearch key={`${repoKey}:${branch}:${historyHeadSha}`} repoKey={repoKey} sha={selected.sha} head={historyHeadSha ?? selected.sha} commits={commits} onStart={() => setPlaying(false)} onResults={value => { setSearchResult(value); if (!value) { setOnlyAiMatches(false); setFocus(previous => previous?.source === "search" ? null : previous); } }} onNavigate={navigateSearch}/></div></details> }
+            </div>
             <section ref={workspaceRef} className={`workspace-resizable ${!selectedPath ? "tree-only" : ""} ${treeHidden ? "tree-hidden" : ""}`} style={{"--tree-width":`${treeWidth}%`} as React.CSSProperties}>
               {treeHidden && selectedPath && <button type="button" className="restore-tree" onClick={()=>updateTreeWidth(25)}>☰ Show repository tree</button>}
               <div className="workspace-columns">
@@ -760,7 +732,7 @@ export default function RepositoryPage() {
               </div>}
               </div>
             </section>
-            {metricsOpen && <div ref={metricsSectionRef} className="metrics-details-anchor"><MetricsExplorer metrics={metrics} details={details} errors={metricErrors} commits={commits} onClose={() => setMetricsOpen(false)} /></div>}
+
             </div><aside className="repository-filter-sidebar card" aria-label="Timeline filters" hidden={!filterPanelOpen}><div ref={setFilterPanelTarget} /></aside></div>
           </>
         )}

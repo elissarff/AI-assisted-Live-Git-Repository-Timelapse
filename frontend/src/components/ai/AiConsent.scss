@@ -6,3 +6,7 @@
 .ai-consent-ack { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.6; }
 .ai-consent-ack input { margin-top: 5px; flex-shrink: 0; accent-color: var(--gl-blue); }
 .ai-consent-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+
+.ai-consent-control--compact { display: inline-flex; flex-wrap: wrap; padding: 0; margin: 0; border: 0; background: transparent; gap: 6px; }
+.ai-consent-control--compact strong { color: var(--gl-muted); font-size: 12px; font-weight: 400; }
+.ai-consent-control--compact .shared-button { min-height: 32px; padding: 5px 8px; font-size: 12px; background: var(--gl-accent-surface); }

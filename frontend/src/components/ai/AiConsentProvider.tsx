@@ -58,15 +58,15 @@ export function AiConsentProvider({ repoKey, children }: { repoKey: string; chil
   return <AiConsentContext.Provider value={{ allowed, reason, consent, error, saving, refresh: () => void refresh(), save }}>{children}</AiConsentContext.Provider>;
 }
 
-export function AiConsentControl() {
+export function AiConsentControl({ compact = false }: { compact?: boolean }) {
   const { consent, error, saving, refresh, save } = useAiConsent();
   const [open, setOpen] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   if (error) return <div className="ai-consent-control"><ErrorMessage message={error} onAction={refresh} actionLabel="Reload preference" /></div>;
   if (!consent?.required) return null;
-  return <div className="ai-consent-control">
-    <div><strong>Private repository · AI {consent.allowed ? "enabled" : "disabled"}</strong><p>{consent.allowed ? "Selected code and context can be sent to Google Gemini when AI is requested." : "Review the data-sharing notice before using AI. Timeline, diffs, and RefactoringMiner remain available."}</p></div>
-    <Button variant="secondary" disabled={saving} onClick={() => { setAcknowledged(false); setOpen(true); }}>{saving ? "Saving…" : consent.allowed ? "Manage AI sharing" : "Review AI sharing"}</Button>
+  return <div className={`ai-consent-control${compact ? " ai-consent-control--compact" : ""}`}>
+    <div><strong>Private repository · AI {consent.allowed ? "enabled" : "disabled"}</strong>{!compact && <p>{consent.allowed ? "Selected code and context can be sent to Google Gemini when AI is requested." : "Review the data-sharing notice before using AI. Timeline, diffs, and RefactoringMiner remain available."}</p>}</div>
+    <Button variant="secondary" size={compact ? "small" : "default"} disabled={saving} onClick={() => { setAcknowledged(false); setOpen(true); }}>{saving ? "Saving…" : consent.allowed ? "Manage AI sharing" : "Review AI sharing"}</Button>
     {open && <Dialog title={consent.allowed ? "AI sharing for this private repository" : "Enable AI for this private repository?"} onClose={() => setOpen(false)} busy={saving}>
       <div className="ai-consent-disclosure">
         <p>AI features send your questions, selected source code, diffs, commit information, and related repository context to <strong>Google Gemini</strong> for analysis. This may include confidential information.</p>

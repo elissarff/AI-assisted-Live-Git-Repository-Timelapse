@@ -7,7 +7,7 @@ import type { MetricSummary, MetricName } from "../api/commits";
 import "./MetricsExplorer.scss";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
-type Props = { metrics: MetricSummary | null; details: Partial<RepositoryMetrics>; errors: Partial<Record<MetricName, string>>; onClose: () => void };
+type Props = { metrics: MetricSummary | null; details: Partial<RepositoryMetrics>; errors: Partial<Record<MetricName, string>> };
 type Row = Record<string, string | number>;
 type Column = { key: string; label: string };
 const fmt = (n: number) => n.toLocaleString();
@@ -91,10 +91,10 @@ function RankingChart({ title, subtitle, rows, categoryKey, metricKey, metricLab
   return <section className="explorer-table-card"><div className="explorer-table-head"><div><h3>{title}</h3><p className="muted">{subtitle}</p></div><span className="explorer-count">Top {Math.min(7, data.length)}</span></div>{root && <div className="explorer-root-note"><span>Root-level changes</span><strong>{fmt(Number(root[metricKey]))}</strong><small>Shown separately to keep smaller directories readable</small></div>}{data.length ? <div className="explorer-chart-area"><AgCharts options={options} /></div> : <p className="muted explorer-empty">No data yet.</p>}</section>;
 }
 
-function MetricsExplorer({ metrics, details, errors, commits, onClose }: Props & { commits: Commit[] }) {
+function MetricsExplorer({ metrics, details, errors, commits }: Props & { commits: Commit[] }) {
   const panel = (name: MetricName, content: ReactNode) => details[name] !== undefined ? content : <section className="explorer-table-card" role="status" style={{ padding: 24, minHeight: 160 }}>{errors[name] ? <ErrorMessage message={`Unable to load ${name}: ${errors[name]}`} /> : `Loading ${name.replace(/([A-Z])/g, " $1").toLowerCase()}…`}</section>;
   const summary = metrics ? [{ label: "Commits", value: fmt(metrics.totalCommits) }, { label: "Contributors", value: fmt(metrics.contributorCount) }, { label: "Repository age", value: `${fmt(metrics.repositoryAgeDays)}d` }, { label: "Code churn", value: fmt(metrics.codeChurn) }, { label: "Lines added", value: `+${fmt(metrics.totalAdditions)}`, tone: "positive" }, { label: "Lines removed", value: `−${fmt(metrics.totalDeletions)}`, tone: "negative" }] : [];
-  return <section className="card metrics-explorer"><div className="explorer-heading"><div><span className="explorer-eyebrow">REPOSITORY INSIGHTS</span><h2>More details</h2><p className="muted">Activity, ownership, and code change patterns</p></div><button className="explorer-close" type="button" onClick={onClose}>Close details ×</button></div>
+  return <section className="card metrics-explorer"><div className="explorer-heading"><div><span className="explorer-eyebrow">REPOSITORY INSIGHTS</span><h2>Metrics dashboard</h2><p className="muted">Activity, ownership, and code change patterns</p></div></div>
     <div className="explorer-summary" aria-label="Repository metrics summary">{summary.map(s => <div key={s.label} className={`explorer-stat ${s.tone ?? ""}`}><span>{s.label}</span><strong>{s.value}</strong></div>)}</div>
     <div className="explorer-dashboard-grid">
       <div className="explorer-dashboard-hotspots">
