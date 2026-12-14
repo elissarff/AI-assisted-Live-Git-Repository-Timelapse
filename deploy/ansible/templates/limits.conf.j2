@@ -12,6 +12,8 @@ map $request_method $gitlapse_write_key {
     OPTIONS "";
 }
 limit_req_zone $binary_remote_addr zone=gitlapse_api:10m rate=20r/s;
+# Keep live handshakes independent of REST bursts during repository loading.
+limit_req_zone $binary_remote_addr zone=gitlapse_ws_handshake:1m rate=20r/s;
 limit_req_zone $gitlapse_write_key zone=gitlapse_writes:10m rate=30r/m;
 limit_req_zone $gitlapse_write_key zone=gitlapse_import:10m rate=6r/m;
 limit_conn_zone $binary_remote_addr zone=gitlapse_ip:10m;
